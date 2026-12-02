@@ -1,0 +1,5 @@
+aiohttp>=3.10,<4
+cryptography>=42
+numpy>=1.26,<3
+onnxruntime>=1.17,<2
+python-dotenv>=1,<2

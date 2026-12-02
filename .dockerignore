@@ -1,0 +1,16 @@
+.venv
+.venv_local
+.env
+__pycache__
+*.pyc
+clinic.db
+clinic.db-wal
+clinic.db-shm
+clinic_data
+*.chroma
+.vscode
+.git
+*.tar
+models/*
+!models/silero_vad.onnx
+!models/LICENSE.silero-vad

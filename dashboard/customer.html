@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#102c26">
+  <title>تماس صوتی بیماران — کلینیک سلامت</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/assets/customer.css">
+  <script src="/assets/customer.js" defer></script>
+</head>
+<body>
+  <header class="portal-header">
+    <div class="header-inner">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true"><i></i></span>
+        <div>
+          <strong id="portal-service-name">کلینیک سلامت</strong>
+          <small>پذیرش هوشمند و تماس صوتی بیماران</small>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <div class="sync-pill" id="customer-connection" data-status="loading" role="status">
+          <span class="signal" aria-hidden="true"></span>
+          <span id="customer-connection-text">در حال اتصال به کلینیک</span>
+        </div>
+        <a class="header-link" href="/">داشبورد مدیریت</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="portal-main">
+    <div class="customer-grid">
+      <section class="panel voice-console-panel" aria-labelledby="voice-console-title">
+        <header class="panel-heading">
+          <div>
+            <h1 id="voice-console-title">گفت‌وگوی صوتی و نوبت‌دهی با منشی کلینیک</h1>
+            <p class="panel-subtitle">مستقیم صحبت کنید یا پیام بنویسید؛ رزرو و لغو نوبت هم‌زمان در داشبورد کلینیک ثبت می‌شود.</p>
+          </div>
+          <button class="btn btn-secondary btn-sm" type="button" id="customer-new-call">تماس جدید</button>
+        </header>
+
+        <form class="caller-bar" id="caller-form">
+          <label class="caller-field">
+            <span>شماره تماس شما</span>
+            <input id="customer-phone" type="tel" dir="ltr" autocomplete="tel" placeholder="مثلاً 09121112233">
+          </label>
+          <div class="caller-buttons">
+            <button class="btn btn-primary btn-sm" type="submit" id="apply-phone-btn">تنظیم شماره</button>
+            <button class="btn btn-secondary btn-sm" type="button" id="preset-new-btn">بیمار جدید</button>
+            <button class="btn btn-secondary btn-sm" type="button" id="preset-returning-btn">بیمار نمونه</button>
+          </div>
+          <div class="recognized-badge" id="recognized-patient" hidden></div>
+        </form>
+
+        <section class="voice-stage" id="voice-stage" data-phase="idle" aria-live="polite">
+          <div class="voice-orb" id="voice-orb" aria-hidden="true">
+            <span class="orb-ring ring-outer"></span>
+            <span class="orb-ring ring-inner"></span>
+            <span class="orb-core">
+              <span class="mic-glyph"></span>
+            </span>
+          </div>
+
+          <div class="voice-bars" id="voice-bars" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span>
+          </div>
+
+          <h2 class="voice-phase-title" id="voice-phase-title">آمادهٔ شروع تماس صوتی</h2>
+          <p class="voice-phase-hint" id="voice-phase-hint">دکمهٔ «شروع تماس صوتی» را بزنید و پس از بوق آماده به فارسی صحبت کنید.</p>
+
+          <p class="voice-busy-note" id="voice-busy-note" hidden>
+            در حال حاضر یک تماس صوتی دیگر روی سرور فعال است. پس از پایان آن یا از طریق گفت‌وگوی متنی زیر ادامه دهید.
+          </p>
+
+          <div class="voice-controls">
+            <button class="btn btn-voice-start" type="button" id="customer-voice-toggle">
+              <span class="mic-dot" aria-hidden="true"></span>
+              <span id="customer-voice-label">شروع تماس صوتی</span>
+            </button>
+            <button class="btn btn-secondary" type="button" id="customer-voice-send" hidden>
+              ارسال صحبت (Space)
+            </button>
+          </div>
+
+          <div class="voice-engine-meta">
+            <span class="engine-badge" id="voice-engine-badge">در حال بررسی سرویس صوتی…</span>
+          </div>
+        </section>
+
+        <section class="transcript-section" aria-label="متن مکالمه و پیام متنی">
+          <div class="chat-box" id="customer-chat-box" role="log" aria-live="polite" aria-relevant="additions text" tabindex="0"></div>
+
+          <div class="chips-row" id="customer-chips">
+            <button type="button" data-msg="پزشکان کلینیک چه کسانی هستند؟">پزشکان کلینیک چه کسانی هستند؟</button>
+            <button type="button" data-msg="نوبت‌های آزاد را بگو">نوبت‌های آزاد را بگو</button>
+            <button type="button" data-msg="وضعیت نوبت من چیست؟">وضعیت نوبت من چیست؟</button>
+          </div>
+
+          <form class="chat-composer" id="customer-chat-form">
+            <input id="customer-chat-input" type="text" autocomplete="off" placeholder="یا پیام خود را اینجا بنویسید...">
+            <button class="btn btn-primary" type="submit" id="customer-send-btn">ارسال</button>
+          </form>
+        </section>
+      </section>
+
+      <aside class="info-column">
+        <section class="panel info-panel" aria-labelledby="my-bookings-title">
+          <header class="panel-heading">
+            <h2 id="my-bookings-title">نوبت‌های فعال شما</h2>
+            <span class="count-pill" id="customer-bookings-count">۰</span>
+          </header>
+          <div class="panel-body" id="customer-bookings-list">
+            <p class="empty-note">برای مشاهدهٔ نوبت‌های خود، شماره تماس را در بالا وارد کنید.</p>
+          </div>
+        </section>
+
+        <section class="panel info-panel" aria-labelledby="clinic-doctors-title">
+          <header class="panel-heading">
+            <h2 id="clinic-doctors-title">پزشکان و زمان‌های آزاد کلینیک</h2>
+            <span class="count-pill" id="customer-doctors-count">۰</span>
+          </header>
+          <div class="panel-body doctors-stack" id="customer-doctors-list">
+            <p class="empty-note">در حال بارگذاری فهرست پزشکان…</p>
+          </div>
+        </section>
+
+        <section class="panel info-panel" aria-labelledby="clinic-service-title">
+          <header class="panel-heading">
+            <h2 id="clinic-service-title">کاربرد سرویس کلینیک</h2>
+          </header>
+          <div class="panel-body">
+            <p class="service-summary-text" id="customer-service-summary">—</p>
+            <div class="caps-list" id="customer-service-caps"></div>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </main>
+
+  <div class="toast" id="customer-toast" role="status" hidden></div>
+</body>
+</html>

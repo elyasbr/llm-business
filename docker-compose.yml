@@ -1,0 +1,34 @@
+# Portable Docker setup for the AI Medical Receptionist Showcase.
+#
+# Quick start (Web Dashboard + Browser Call Simulator at http://127.0.0.1:8080):
+#   docker compose up --build -d
+#
+# Interactive terminal call inside container:
+#   docker compose run --rm clinic-showcase python voice_talk.py --no-mic
+#
+# Export as a single portable .tar image to send to another PC (works offline):
+#   docker build -t clinic-showcase:latest .
+#   docker save -o clinic-showcase-image.tar clinic-showcase:latest
+#
+# Load & run on another PC with Docker:
+#   docker load -i clinic-showcase-image.tar
+#   docker run -d -p 8080:8080 --env-file .env --name clinic-showcase clinic-showcase:latest
+
+services:
+  clinic-showcase:
+    build: .
+    image: clinic-showcase:latest
+    container_name: clinic-showcase
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    environment:
+      - DASHBOARD_HOST=0.0.0.0
+      - DASHBOARD_PORT=8080
+      - CLINIC_DB_PATH=/app/data/clinic.db
+    volumes:
+      - ./clinic_data:/app/data
+    stdin_open: true
+    tty: true
+    restart: unless-stopped

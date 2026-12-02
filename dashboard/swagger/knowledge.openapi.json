@@ -1,0 +1,411 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "API پایگاه دانش معنایی کلینیک",
+    "version": "1.0.0",
+    "description": "سند JSON همراه Embedding در **ChromaDB** ذخیره می‌شود. **Knowledge Query** سؤال Exon را می‌گیرد و اطلاعات مرتبط و Action پیشنهادی را برمی‌گرداند. نمونهٔ کلینیک تخصصی مهر برای ثبت و آزمایش آماده است."
+  },
+  "servers": [{"url":"/","description":"سرور فعلی"}],
+  "tags": [{"name":"جست‌وجوی معنایی Exon"},{"name":"اسناد پایگاه دانش"}],
+  "security": [{"BearerAuth":[]},{"ApiKeyAuth":[]},{}],
+  "paths": {
+    "/api/v1/knowledge/query": {
+      "post": {
+        "tags": ["جست‌وجوی معنایی Exon"],
+        "operationId": "queryKnowledge",
+        "summary": "Knowledge Query | بازیابی اطلاعات و پیشنهاد Action",
+        "description": "سؤال فارسی یا چندزبانه دربارهٔ کسب‌وکار، پزشک، تخصص یا خدمت را به جست‌وجوی معنایی در ChromaDB می‌فرستد. Action بر پایهٔ نوع بهترین نتیجه تعیین می‌شود. هر نتیجه شامل شناسهٔ اصلی، شناسهٔ سند منبع، دادهٔ مرتبط و امتیاز شباهت است.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref":"#/components/schemas/KnowledgeQuery"},
+              "examples": {
+                "service": {"summary":"خدمت اکوکاردیوگرافی","value":{"query":"کجا اکو قلب انجام می‌دهند؟","limit":1}},
+                "doctor": {"summary":"پزشک ارائه‌دهندهٔ اکو","value":{"query":"چه پزشکی اکو قلب انجام می‌دهد؟","limit":1}},
+                "specialty": {"summary":"تخصص‌های یک کلینیک","value":{"query":"کلینیک مهر چه تخصص‌هایی دارد؟","limit":3}},
+                "business": {"summary":"نشانی کلینیک","value":{"query":"آدرس کلینیک تخصصی مهر چیست؟","limit":1}}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "نتایج مرتبط و Action پیشنهادی. وقتی نتیجهٔ مرتبطی پیدا نشود، Action برابر NO_MATCH و فهرست خالی است.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref":"#/components/schemas/KnowledgeQueryResult"},
+                "examples": {
+                  "service": {
+                    "summary": "نتیجهٔ خدمت",
+                    "value": {
+                      "action": "SHOW_SERVICE",
+                      "results": [{
+                        "type": "service",
+                        "id": "service-102",
+                        "name": "اکوکاردیوگرافی",
+                        "document_id": "business-1001",
+                        "business": {"id":"business-1001","name":"کلینیک تخصصی مهر","location":{"city":"تهران","address":"خیابان ولیعصر"}},
+                        "data": {"id":"service-102","name":"اکوکاردیوگرافی","description":"بررسی ساختار و عملکرد قلب با استفاده از امواج صوتی","specialty":"قلب و عروق","keywords":["اکو قلب","بررسی دریچه قلب","عملکرد قلب"]},
+                        "score": 0.89
+                      }]
+                    }
+                  },
+                  "no_match": {"summary":"بدون نتیجه","value":{"action":"NO_MATCH","results":[]}}
+                }
+              }
+            }
+          },
+          "400": {"$ref":"#/components/responses/BadRequest"},
+          "401": {"$ref":"#/components/responses/Unauthorized"},
+          "413": {"$ref":"#/components/responses/TooLarge"},
+          "503": {"$ref":"#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/api/v1/knowledge/create": {
+      "post": {
+        "tags": ["اسناد پایگاه دانش"],
+        "operationId": "createKnowledgeDocument",
+        "summary": "ثبت سند و تولید Embedding",
+        "description": "اطلاعات کسب‌وکار، پزشک، متخصص یا خدمت را به‌عنوان یک سند کامل ثبت می‌کند. ساختار JSON شامل آرایه‌ها، اشیای تو‌در‌تو و فیلدهای اضافی حفظ می‌شود. Embedding سند برای جست‌وجوی معنایی در ChromaDB ذخیره می‌شود.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref":"#/components/schemas/KnowledgeDocument"},
+              "examples": {"clinic":{"$ref":"#/components/examples/MehrClinic"}}
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "سند و Embedding ثبت شدند.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref":"#/components/schemas/KnowledgeDocument"},
+                "examples": {"clinic":{"$ref":"#/components/examples/MehrClinic"}}
+              }
+            }
+          },
+          "400": {"$ref":"#/components/responses/BadRequest"},
+          "401": {"$ref":"#/components/responses/Unauthorized"},
+          "409": {"$ref":"#/components/responses/Conflict"},
+          "413": {"$ref":"#/components/responses/TooLarge"},
+          "503": {"$ref":"#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/api/v1/knowledge/document": {
+      "get": {
+        "tags": ["اسناد پایگاه دانش"],
+        "operationId": "getKnowledgeDocument",
+        "summary": "بازخوانی دقیق سند",
+        "description": "محتوای کامل JSON ذخیره‌شده را با شناسهٔ سند برمی‌گرداند.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "example": "business-1001",
+              "description": "شناسهٔ یکتای سند در ChromaDB."
+            },
+            "description": "شناسهٔ سند در ChromaDB.",
+            "example": "business-1001"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "محتوای کامل سند.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref":"#/components/schemas/KnowledgeDocument"},
+                "examples": {"clinic":{"$ref":"#/components/examples/MehrClinic"}}
+              }
+            }
+          },
+          "400": {"$ref":"#/components/responses/BadRequest"},
+          "401": {"$ref":"#/components/responses/Unauthorized"},
+          "404": {"$ref":"#/components/responses/NotFound"},
+          "503": {"$ref":"#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/api/v1/knowledge/update": {
+      "put": {
+        "tags": ["اسناد پایگاه دانش"],
+        "operationId": "updateKnowledgeDocument",
+        "summary": "جایگزینی کامل سند و تولید Embedding جدید",
+        "description": "فیلد id سند موجود را مشخص می‌کند. نسخهٔ کامل JSON را بفرستید. تغییر محتوا و جایگزینی Embedding در همان رکورد انجام می‌شود.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref":"#/components/schemas/KnowledgeDocument"},
+              "examples": {"clinic":{"$ref":"#/components/examples/MehrClinic"}}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "سند جایگزین شد و Embedding مجدداً تولید شد.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref":"#/components/schemas/KnowledgeDocument"},
+                "examples": {"clinic":{"$ref":"#/components/examples/MehrClinic"}}
+              }
+            }
+          },
+          "400": {"$ref":"#/components/responses/BadRequest"},
+          "401": {"$ref":"#/components/responses/Unauthorized"},
+          "404": {"$ref":"#/components/responses/NotFound"},
+          "413": {"$ref":"#/components/responses/TooLarge"},
+          "503": {"$ref":"#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/api/v1/knowledge/delete": {
+      "delete": {
+        "tags": ["اسناد پایگاه دانش"],
+        "operationId": "deleteKnowledgeDocument",
+        "summary": "حذف سند و Embedding",
+        "description": "سند و بردار Embedding متناظر با شناسه را از ChromaDB حذف می‌کند.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "example": "business-1001",
+              "description": "شناسهٔ یکتای سند در ChromaDB."
+            },
+            "description": "شناسهٔ سند در ChromaDB.",
+            "example": "business-1001"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "سند و Embedding حذف شدند.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref":"#/components/schemas/DeleteResult"},
+                "example": {"id":"business-1001","deleted":true}
+              }
+            }
+          },
+          "400": {"$ref":"#/components/responses/BadRequest"},
+          "401": {"$ref":"#/components/responses/Unauthorized"},
+          "404": {"$ref":"#/components/responses/NotFound"},
+          "503": {"$ref":"#/components/responses/Unavailable"}
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "اگر کلید سرور تنظیم شده، مقدار CLINIC_API_KEY را وارد کنید."
+      },
+      "ApiKeyAuth": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key",
+        "description": "اگر کلید سرور تنظیم شده، مقدار CLINIC_API_KEY را وارد کنید."
+      }
+    },
+    "schemas": {
+      "KnowledgeQuery": {
+        "type":"object",
+        "required":["query"],
+        "properties":{
+          "query":{"type":"string","minLength":1,"maxLength":1000,"description":"سؤال یا عبارت جست‌وجوی Exon."},
+          "limit":{"type":"integer","minimum":1,"maximum":10,"default":3,"description":"حداکثر تعداد نتایج."}
+        }
+      },
+      "KnowledgeQueryResult": {
+        "type":"object",
+        "required":["action","results"],
+        "properties":{
+          "action":{
+            "type":"string",
+            "enum":["SHOW_BUSINESS","SHOW_DOCTOR","SHOW_SPECIALTY","SHOW_SERVICE","NO_MATCH"],
+            "description":"نوع نمایش پیشنهادی برای Exon. NO_MATCH یعنی نتیجهٔ مرتبط پیدا نشد."
+          },
+          "results":{"type":"array","maxItems":10,"items":{"$ref":"#/components/schemas/KnowledgeHit"}}
+        }
+      },
+      "KnowledgeHit": {
+        "type":"object",
+        "required":["type","id","name","document_id","business","data","score"],
+        "properties":{
+          "type":{"type":"string","enum":["business","doctor","specialty","service"]},
+          "id":{"type":"string","description":"شناسهٔ نتیجه. برای تخصص استخراج‌شده، نام تخصص شناسه است."},
+          "name":{"type":"string"},
+          "document_id":{"type":"string","description":"شناسهٔ سند اصلی در ChromaDB."},
+          "business":{
+            "type":"object","nullable":true,"required":["id","name"],
+            "properties":{"id":{"type":"string"},"name":{"type":"string","nullable":true},"location":{"type":"object","additionalProperties":true}}
+          },
+          "data":{"type":"object","additionalProperties":true,"description":"دادهٔ مرتبط از سند اصلی. برای تخصص، شناسهٔ خدمات و پزشکان مرتبط."},
+          "score":{"type":"number","minimum":-1,"maximum":1,"description":"شباهت کسینوسی برای تفسیر نسبی نتیجه، بدون معنی احتمال."}
+        }
+      },
+      "KnowledgeDocument": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "example": "business-1001",
+            "description": "شناسهٔ یکتای سند در ChromaDB."
+          }
+        },
+        "additionalProperties": true,
+        "description": "محتوای اصلی به صورت یک آبجکت JSON ارسال و بازخوانی می‌شود."
+      },
+      "DeleteResult": {
+        "type": "object",
+        "required": ["id","deleted"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "example": "business-1001",
+            "description": "شناسهٔ یکتای سند در ChromaDB."
+          },
+          "deleted": {"type":"boolean","enum":[true]}
+        }
+      },
+      "KnowledgeError": {
+        "type": "object",
+        "required": ["status","message"],
+        "properties": {"status":{"type":"string"},"message":{"type":"string"}}
+      }
+    },
+    "examples": {
+      "MehrClinic": {
+        "summary": "اطلاعات کامل کلینیک تخصصی مهر",
+        "value": {
+          "id": "business-1001",
+          "business_id": "business-1001",
+          "business_name": "کلینیک تخصصی مهر",
+          "business_type": "medical_clinic",
+          "description": "کلینیک تخصصی ارائه دهنده خدمات پزشکی، زیبایی و درمانی",
+          "categories": ["پزشکی","درمان","زیبایی"],
+          "services": [
+            {
+              "id": "service-101",
+              "name": "ویزیت متخصص قلب",
+              "description": "بررسی و تشخیص بیماری های قلبی و عروقی",
+              "specialty": "قلب و عروق",
+              "keywords": ["درد قفسه سینه","تپش قلب","فشار خون","نوار قلب"]
+            },
+            {
+              "id": "service-102",
+              "name": "اکوکاردیوگرافی",
+              "description": "بررسی ساختار و عملکرد قلب با استفاده از امواج صوتی",
+              "specialty": "قلب و عروق",
+              "keywords": ["اکو قلب","بررسی دریچه قلب","عملکرد قلب"]
+            }
+          ],
+          "staff": [
+            {
+              "id": "person-501",
+              "name": "دکتر علی محمدی",
+              "role": "doctor",
+              "specialty": "قلب و عروق",
+              "sub_specialties": ["نارسایی قلب","بیماری های عروق کرونر"],
+              "expertise": ["تشخیص بیماری قلبی","اکوکاردیوگرافی","نوار قلب"],
+              "services": ["service-101","service-102"]
+            },
+            {
+              "id": "person-502",
+              "name": "دکتر سارا احمدی",
+              "role": "doctor",
+              "specialty": "پوست و مو",
+              "sub_specialties": ["زیبایی پوست"],
+              "expertise": ["درمان آکنه","لیزر پوست","جوانسازی"],
+              "services": []
+            }
+          ],
+          "location": {"city":"تهران","address":"خیابان ولیعصر"},
+          "language": "fa"
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "بدنهٔ JSON یا شناسه نامعتبر است.",
+        "content": {
+          "application/json": {
+            "schema": {"$ref":"#/components/schemas/KnowledgeError"},
+            "example": {"status":"INVALID_DOCUMENT","message":"فیلد id معتبر را بفرستید."}
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "کلید دسترسی معتبر لازم است.",
+        "content": {
+          "application/json": {
+            "schema": {"$ref":"#/components/schemas/KnowledgeError"},
+            "example": {"status":"UNAUTHORIZED","message":"کلید دسترسی وب‌سرویس معتبر نیست."}
+          }
+        }
+      },
+      "NotFound": {
+        "description": "شناسه در مجموعه پیدا نشد.",
+        "content": {
+          "application/json": {
+            "schema": {"$ref":"#/components/schemas/KnowledgeError"},
+            "example": {"status":"NOT_FOUND","message":"سندی با این شناسه پیدا نشد."}
+          }
+        }
+      },
+      "Conflict": {
+        "description": "شناسه قبلاً ثبت شده است.",
+        "content": {
+          "application/json": {
+            "schema": {"$ref":"#/components/schemas/KnowledgeError"},
+            "example": {"status":"ALREADY_EXISTS","message":"برای جایگزینی از update استفاده کنید."}
+          }
+        }
+      },
+      "TooLarge": {
+        "description": "اندازهٔ بدنه بیشتر از ۶۴ کیلوبایت است.",
+        "content": {
+          "application/json": {
+            "schema": {"$ref":"#/components/schemas/KnowledgeError"},
+            "example": {
+              "status": "DOCUMENT_TOO_LARGE",
+              "message": "اندازهٔ بدنه نباید از ۶۴ کیلوبایت بیشتر باشد."
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "ChromaDB یا مدل Embedding در دسترس نیست.",
+        "content": {
+          "application/json": {
+            "schema": {"$ref":"#/components/schemas/KnowledgeError"},
+            "example": {
+              "status": "KNOWLEDGE_UNAVAILABLE",
+              "message": "دسترسی به پایگاه دانش یا مدل Embedding ممکن نیست."
+            }
+          }
+        }
+      }
+    }
+  }
+}
