@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterator
 
+
+_LOG = logging.getLogger(__name__)
 
 EMBEDDING_MODEL = "intfloat/multilingual-e5-base"
 DEFAULT_COLLECTION = "clinic_knowledge"
@@ -65,9 +68,26 @@ def embedding_model():
     os.environ.setdefault("USE_TF", "0")
     from transformers import AutoModel, AutoTokenizer
 
-    tokenizer = AutoTokenizer.from_pretrained(EMBEDDING_MODEL)
-    model = AutoModel.from_pretrained(EMBEDDING_MODEL, use_safetensors=True).eval()
-    return tokenizer, model
+    local_dir = os.environ.get("CLINIC_MODEL_DIR", "").strip()
+    if local_dir:
+        model_path = Path(local_dir)
+        if not model_path.is_dir():
+            raise FileNotFoundError(f"Embedding model directory does not exist: {model_path}")
+        _LOG.info("Loading embedding model from %s", model_path)
+        tokenizer = AutoTokenizer.from_pretrained(model_path, local_files_only=True)
+        model = AutoModel.from_pretrained(model_path, local_files_only=True, use_safetensors=True)
+        return tokenizer, model.eval()
+
+    try:
+        tokenizer = AutoTokenizer.from_pretrained(EMBEDDING_MODEL, local_files_only=True)
+        model = AutoModel.from_pretrained(EMBEDDING_MODEL, local_files_only=True, use_safetensors=True)
+    except OSError:
+        if os.environ.get("HF_HUB_OFFLINE", "").upper() in {"1", "ON", "YES", "TRUE"}:
+            raise
+        _LOG.info("Downloading %s from Hugging Face, including about 1.1 GB of model weights", EMBEDDING_MODEL)
+        tokenizer = AutoTokenizer.from_pretrained(EMBEDDING_MODEL)
+        model = AutoModel.from_pretrained(EMBEDDING_MODEL, use_safetensors=True)
+    return tokenizer, model.eval()
 
 
 def _encode_passages(passages: list[str], prefix: str):

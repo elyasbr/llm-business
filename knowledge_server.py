@@ -10,6 +10,7 @@ import os
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -22,6 +23,7 @@ from knowledge_store import (
     InvalidDocument,
     KnowledgeStore,
     document_id,
+    embedding_model,
 )
 
 
@@ -29,6 +31,10 @@ _LOG = logging.getLogger(__name__)
 _ASSET_DIR = Path(__file__).resolve().parent / "dashboard" / "swagger"
 _API_PREFIX = "/api/v1/knowledge"
 _METHODS = "GET, POST, PUT, DELETE, OPTIONS"
+_MODEL_MESSAGES = {
+    "MODEL_LOADING": "مدل جست‌وجو در حال آماده‌شدن است. وضعیت را در مسیر /readyz بررسی کنید.",
+    "MODEL_UNAVAILABLE": "مدل جست‌وجو آماده نشد. گزارش Docker و دسترسی به فایل‌های مدل را بررسی کنید.",
+}
 _SWAGGER_INDEX = ("index.html", "text/html; charset=utf-8")
 _ASSETS = {
     "/docs": _SWAGGER_INDEX,
@@ -44,12 +50,31 @@ class KnowledgeServer(ThreadingHTTPServer):
     def __init__(self, address: tuple[str, int], store: KnowledgeStore, api_key: str) -> None:
         self.store = store
         self.api_key = api_key
+        self.model_status = "MODEL_LOADING"
         self.openapi = json.loads((_ASSET_DIR / "knowledge.openapi.json").read_text(encoding="utf-8"))
         super().__init__(address, KnowledgeHandler)
+        Thread(target=self._prepare_model, name="embedding-model", daemon=True).start()
+
+    def _prepare_model(self) -> None:
+        _LOG.info("Preparing embedding model before serving Knowledge requests")
+        try:
+            embedding_model()
+        except Exception:
+            self.model_status = "MODEL_UNAVAILABLE"
+            _LOG.exception("Embedding model preparation failed")
+        else:
+            self.model_status = "READY"
+            _LOG.info("Embedding model ready")
 
 
 class KnowledgeHandler(BaseHTTPRequestHandler):
     server: KnowledgeServer
+
+    def _send_model_status(self, status: str) -> None:
+        if status == "READY":
+            self._send_json({"status": status})
+            return
+        self._send_json({"status": status, "message": _MODEL_MESSAGES[status]}, HTTPStatus.SERVICE_UNAVAILABLE)
 
     def _send_json(self, payload: dict[str, Any], status: int = HTTPStatus.OK) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -118,6 +143,10 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
                 if body is None:
                     self._send_json({"status": "INVALID_JSON", "message": error}, HTTPStatus.BAD_REQUEST)
                     return
+                model_status = self.server.model_status
+                if model_status != "READY":
+                    self._send_model_status(model_status)
+                    return
                 if path == "/query":
                     text = body.get("query")
                     limit = body.get("limit", DEFAULT_RESULT_LIMIT)
@@ -171,6 +200,9 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         path = url.path.rstrip("/") or "/"
         if self.command == "GET":
+            if path == "/readyz":
+                self._send_model_status(self.server.model_status)
+                return
             if path == "/":
                 self.send_response(HTTPStatus.FOUND)
                 self.send_header("Location", "/docs/knowledge")
