@@ -2,6 +2,7 @@ name: exon-knowledge
 
 services:
   knowledge:
+    container_name: knowledge
     build:
       context: .
       args:
