@@ -1,9 +1,14 @@
 ARG PYTHON_IMAGE=ghcr.io/astral-sh/uv:python3.12-bookworm-slim
 FROM ${PYTHON_IMAGE}
 
+ARG TORCH_INDEX_URL=https://download-r2.pytorch.org/whl/cpu
+ARG TORCH_WHEEL=
+
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_TIMEOUT=90 \
+    PIP_RETRIES=3 \
     HF_HOME=/home/knowledge/.cache/huggingface \
     HF_HUB_DISABLE_TELEMETRY=1 \
     ANONYMIZED_TELEMETRY=False \
@@ -12,8 +17,13 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 COPY requirements-knowledge.txt ./
-RUN python -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu 'torch>=2.6,<3' \
-    && python -m pip install --no-cache-dir -r requirements-knowledge.txt
+RUN --mount=type=bind,source=wheelhouse,target=/wheelhouse \
+    if [ -n "$TORCH_WHEEL" ]; then \
+        python -m pip install --no-cache-dir "/wheelhouse/$TORCH_WHEEL"; \
+    else \
+        python -m pip install --no-cache-dir --index-url "$TORCH_INDEX_URL" 'torch>=2.6,<3'; \
+    fi
+RUN python -m pip install --no-cache-dir -r requirements-knowledge.txt
 
 RUN useradd --create-home --uid 10001 knowledge \
     && install -d -o knowledge -g knowledge /data/chroma "$HF_HOME"

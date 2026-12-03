@@ -10,3 +10,7 @@
 !dashboard/swagger/**
 !examples/
 !examples/**
+
+!wheelhouse/
+!wheelhouse/.gitkeep
+!wheelhouse/*.whl
