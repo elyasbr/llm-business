@@ -218,7 +218,35 @@ class KnowledgeStore:
             if ids:
                 collection.update(ids=ids, metadatas=metadata)
 
-    def nearest_documents(self, text: str, limit: int, *, business_id: str) -> tuple[list[float], list[str]]:
+    def _matching_documents(self, documents: list[str], scopes: tuple[str, ...] | None) -> list[str]:
+        matches = []
+        for serialized in documents:
+            try:
+                document = json.loads(serialized) if serialized else None
+            except json.JSONDecodeError:
+                continue
+            if (isinstance(document, dict) and isinstance(document.get("id"), str) and document["id"]
+                    and (scopes is None or document.get("business_id", document["id"]) in scopes)):
+                matches.append(serialized)
+        return matches
+
+    def documents_for_lookup(self, business_id: str | None) -> list[str]:
+        scopes = (business_id,) if business_id is not None else None
+        filters = {"where": {"business_id": business_id}} if scopes is not None else {}
+        with self._lock:
+            collection = self._open_collection()
+            documents = []
+            for offset in range(0, collection.count(), 200):
+                batch = collection.get(limit=200, offset=offset, include=["documents"], **filters)
+                documents.extend(self._matching_documents(batch["documents"], scopes))
+                if len(batch["ids"]) < 200:
+                    break
+            return documents
+
+    def nearest_documents(
+        self, text: str, limit: int, *, scopes: tuple[str, ...] | None,
+    ) -> tuple[list[float], list[str]]:
+        filters = {} if scopes is None else {"where": {"business_id": {"$in": list(scopes)}}}
         with self._lock:
             collection = self._open_collection()
             count = collection.count()
@@ -226,17 +254,9 @@ class KnowledgeStore:
                 return [], []
             vector = embed_text(text, prefix="query")
             found = collection.query(
-                query_embeddings=[vector], n_results=min(limit, count), where={"business_id": business_id}, include=["documents"],
+                query_embeddings=[vector], n_results=min(limit, count), include=["documents"], **filters,
             )
-            documents = []
-            for serialized in found["documents"][0]:
-                try:
-                    document = json.loads(serialized) if serialized else None
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(document, dict) and document.get("business_id", document.get("id")) == business_id:
-                    documents.append(serialized)
-            return vector, documents
+            return vector, self._matching_documents(found["documents"][0], scopes)
 
     def save(self, document: dict[str, Any], *, replace: bool) -> None:
         identifier = document_id(document.get("id"))
