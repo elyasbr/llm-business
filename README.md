@@ -13,17 +13,17 @@ docker.exe compose ps
 
 [Swagger](http://127.0.0.1:8080/docs/knowledge) و [مشخصات OpenAPI](http://127.0.0.1:8080/api/v1/knowledge/openapi.json) روی سیستم اجراکننده در دسترس‌اند. در لینوکس و macOS از `docker` استفاده کنید.
 
-ساخت اول اتصال به رجیستری ایمیج و دریافت وابستگی‌های پایتون را لازم دارد. پس از شروع کانتینر، سرویس مدل `intfloat/multilingual-e5-base` را در پس‌زمینه آماده می‌کند. وزن‌ها حدود ۱٫۱ گیگابایت‌اند و فقط برای کش خالی دانلود می‌شوند.
+ساخت اول اتصال به رجیستری ایمیج و دریافت وابستگی‌های پایتون را لازم دارد. پس از شروع کانتینر، سرویس مدل `intfloat/multilingual-e5-base` را در پس‌زمینه آماده می‌کند. سرویس کامل بودن فایل‌ها را قبل از بارگذاری بررسی می‌کند. وزن‌ها حدود ۱٫۱ گیگابایت‌اند و اگر از قبل در کش باشند، دوباره دانلود نمی‌شوند.
 
 ```powershell
 docker.exe compose logs -f knowledge
 ```
 
-وقتی خط `Embedding model ready` را دیدید و [مسیر `/readyz`](http://127.0.0.1:8080/readyz) مقدار `READY` را برگرداند، تست **Create** و **Query** را شروع کنید. هنگام آماده‌سازی این درخواست‌ها `503` با وضعیت `MODEL_LOADING` می‌دهند. `MODEL_UNAVAILABLE` یعنی آماده‌سازی شکست خورده و جزئیات در گزارش Docker است.
+وقتی خط `Embedding model ready` را دیدید و [مسیر `/readyz`](http://127.0.0.1:8080/readyz) مقدار `READY` را برگرداند، تست **Create** و **Query** را شروع کنید. هنگام آماده‌سازی این درخواست‌ها `503` با وضعیت `MODEL_LOADING` می‌دهند. `MODEL_UNAVAILABLE` یعنی آماده‌سازی شکست خورده و جزئیات در گزارش Docker است. اگر مدل ناقص باشد، گزارش نام فایل‌های ناقص یا موجودنبودن آن‌ها را نشان می‌دهد.
 
 ### استفاده از فایل‌های آمادهٔ مدل
 
-اگر دانلود روی شبکهٔ Docker کامل نمی‌شود، فایل‌های [مدل E5](https://huggingface.co/intfloat/multilingual-e5-base/tree/d128750597153bb5987e10b1c3493a34e5a4502a) را در پوشهٔ `embedding-model` کنار `compose.yaml` بگذارید. فایل‌های `model.safetensors`، `config.json`، `tokenizer.json`، `tokenizer_config.json`، `special_tokens_map.json` و `sentencepiece.bpe.model` باید مستقیماً داخل این پوشه باشند. سپس با فایل تکمیلی Compose اجرا کنید تا کانتینر مدل را از پوشهٔ محلی بخواند.
+اگر دانلود روی شبکهٔ Docker کامل نمی‌شود، فایل‌های [مدل E5](https://huggingface.co/intfloat/multilingual-e5-base/tree/d128750597153bb5987e10b1c3493a34e5a4502a) را در پوشهٔ `embedding-model` کنار `compose.yaml` بگذارید. فایل‌های `model.safetensors`، `config.json`، `tokenizer.json`، `tokenizer_config.json`، `special_tokens_map.json` و `sentencepiece.bpe.model` باید مستقیماً داخل این پوشه باشند. Compose این پوشه را خودکار در اختیار کانتینر می‌گذارد. برای اینکه اجرای آزمایشی فقط از همان پوشه استفاده کند، فایل تکمیلی Compose را هم بدهید.
 
 ```powershell
 docker.exe compose -f compose.yaml -f compose.model.yaml up -d --build
@@ -101,6 +101,7 @@ docker.exe compose up -d --build
 | `CLINIC_CHROMA_COLLECTION` | نام مجموعه؛ پیش‌فرض `clinic_knowledge`. |
 | `HF_HUB_OFFLINE` | پس از دریافت کامل مدل، با مقدار `1` مدل از کش خوانده می‌شود. |
 | `HF_HUB_DOWNLOAD_TIMEOUT` | مهلت خواندن پاسخ دانلود مدل، پیش‌فرض ۶۰ ثانیه. |
+| `HF_HUB_DISABLE_XET` | با مقدار پیش‌فرض `1` دانلود از مسیر HTTP انجام می‌شود. |
 | `PYTHON_IMAGE` | آدرس ایمیج پایه برای ساخت در صورت نیاز. |
 | `TORCH_INDEX_URL` | آدرس شاخص بسته‌های CPU پای‌تورچ. |
 
