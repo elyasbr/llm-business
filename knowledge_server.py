@@ -148,10 +148,12 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
                     self._send_model_status(model_status)
                     return
                 if path == "/query":
-                    try:
-                        business_id = document_id(body.get("business_id"))
-                    except InvalidDocument as exc:
-                        raise InvalidDocument("برای جست‌وجو، business_id معتبر بفرستید.") from exc
+                    business_id = None
+                    if "business_id" in body:
+                        try:
+                            business_id = document_id(body["business_id"])
+                        except InvalidDocument as exc:
+                            raise InvalidDocument("اگر business_id ارسال می‌شود، باید یک شناسهٔ معتبر باشد.") from exc
                     text = body.get("query")
                     limit = body.get("limit", DEFAULT_RESULT_LIMIT)
                     if not isinstance(text, str) or len(text.strip()) > MAX_QUERY_LENGTH or not any(ch.isalnum() for ch in text):

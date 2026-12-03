@@ -14,7 +14,9 @@
       "id": "service-101",
       "name": "ویزیت متخصص قلب",
       "description": "بررسی و تشخیص بیماری های قلبی و عروقی",
-      "specialty": "قلب و عروق",
+      "specialty": [
+        "قلب و عروق"
+      ],
       "keywords": [
         "درد قفسه سینه",
         "تپش قلب",
@@ -32,15 +34,23 @@
         }
       ],
       "contract_parties": [
-        "org-social-security",
-        "org-health-insurance"
+        {
+          "id": "org-social-security",
+          "name": "سازمان تأمین اجتماعی"
+        },
+        {
+          "id": "org-health-insurance",
+          "name": "سازمان بیمه سلامت"
+        }
       ]
     },
     {
       "id": "service-102",
       "name": "اکوکاردیوگرافی",
       "description": "بررسی ساختار و عملکرد قلب با استفاده از امواج صوتی",
-      "specialty": "قلب و عروق",
+      "specialty": [
+        "قلب و عروق"
+      ],
       "keywords": [
         "اکو قلب",
         "بررسی دریچه قلب",
@@ -57,14 +67,19 @@
         }
       ],
       "contract_parties": [
-        "org-social-security"
+        {
+          "id": "org-social-security",
+          "name": "سازمان تأمین اجتماعی"
+        }
       ]
     },
     {
       "id": "service-103",
       "name": "ویزیت متخصص پوست و مو",
       "description": "معاینه و مشاورهٔ پوست و مو",
-      "specialty": "پوست و مو",
+      "specialty": [
+        "پوست و مو"
+      ],
       "keywords": [
         "مشاوره پوست",
         "آکنه"
@@ -80,7 +95,10 @@
         }
       ],
       "contract_parties": [
-        "org-health-insurance"
+        {
+          "id": "org-health-insurance",
+          "name": "سازمان بیمه سلامت"
+        }
       ]
     }
   ],
@@ -89,7 +107,9 @@
       "id": "person-501",
       "name": "دکتر علی محمدی",
       "role": "doctor",
-      "specialty": "قلب و عروق",
+      "specialty": [
+        "قلب و عروق"
+      ],
       "sub_specialties": [
         "نارسایی قلب",
         "بیماری های عروق کرونر"
@@ -140,7 +160,9 @@
       "id": "person-502",
       "name": "دکتر سارا احمدی",
       "role": "doctor",
-      "specialty": "پوست و مو",
+      "specialty": [
+        "پوست و مو"
+      ],
       "sub_specialties": [
         "زیبایی پوست"
       ],

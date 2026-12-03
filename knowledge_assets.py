@@ -1,30 +1,7 @@
 """Validate the optional commercial fields in business knowledge documents."""
 
-from decimal import Decimal
 from math import isfinite
 from typing import Any
-
-
-_PERSIAN_NUMBER = str.maketrans("0123456789,.", "۰۱۲۳۴۵۶۷۸۹٬٫")
-
-
-def price_display(prices: list[dict[str, Any]]) -> str | None:
-    amounts = {
-        price.get("currency"): price["amount"]
-        for price in prices
-        if price.get("currency") in ("IRR", "USD")
-        and type(price.get("amount")) in (int, float)
-        and (type(price["amount"]) is int or isfinite(price["amount"]))
-    }
-    labels = []
-    for currency, label in (("IRR", "ریال"), ("USD", "دلار")):
-        if currency not in amounts:
-            continue
-        formatted = format(Decimal(str(amounts[currency])), ",f")
-        if "." in formatted:
-            formatted = formatted.rstrip("0").rstrip(".")
-        labels.append(f"{formatted.translate(_PERSIAN_NUMBER)} {label}")
-    return " -  ".join(labels) if labels else None
 
 
 def _identifier(value: Any) -> bool:
@@ -53,14 +30,38 @@ def _organization_ids(value: Any, path: str, registry: set[str] | None) -> None:
         raise ValueError(f"شناسه‌های {path} باید در contract_parties کسب‌وکار تعریف شوند.")
 
 
+def _specialties(record: dict[str, Any], path: str) -> None:
+    if "specialty" not in record:
+        return
+    value = record["specialty"]
+    if isinstance(value, str) and value.strip():
+        return
+    if not isinstance(value, list) or not all(isinstance(item, str) and item.strip() for item in value):
+        raise ValueError(f"{path}.specialty باید آرایه‌ای از نام تخصص‌ها باشد.")
+
+
+def _party_identifier(party: Any, path: str) -> str:
+    if not isinstance(party, dict) or not _identifier(party.get("id")) or not _identifier(party.get("name")):
+        raise ValueError(f"هر طرف قرارداد در {path} باید id و name معتبر داشته باشد.")
+    return party["id"]
+
+
 def _service(service: dict[str, Any], path: str, registry: set[str] | None) -> None:
+    _specialties(service, path)
     if "price" in service:
         _price(service["price"], f"{path}.price")
     if "contract_parties" in service:
-        _organization_ids(service["contract_parties"], f"{path}.contract_parties", registry)
+        field = f"{path}.contract_parties"
+        parties = service["contract_parties"]
+        if not isinstance(parties, list):
+            raise ValueError(f"{field} باید آرایه‌ای از طرف‌های قرارداد باشد.")
+        identifiers = [party if isinstance(party, str) else _party_identifier(party, field) for party in parties]
+        _organization_ids(identifiers, field, None)
+        _organization_ids([party for party in parties if isinstance(party, str)], field, registry)
 
 
 def _staff(person: dict[str, Any], path: str, registry: set[str] | None) -> None:
+    _specialties(person, path)
     if "supported_organizations" in person:
         _organization_ids(person["supported_organizations"], f"{path}.supported_organizations", registry)
     if "service_prices" not in person:
@@ -88,11 +89,10 @@ def validate_assets(document: dict[str, Any]) -> None:
             raise ValueError("contract_parties باید آرایه‌ای از سازمان‌ها باشد.")
         registry = set()
         for party in parties:
-            if not isinstance(party, dict) or not _identifier(party.get("id")) or not _identifier(party.get("name")):
-                raise ValueError("هر طرف قرارداد باید id و name معتبر داشته باشد.")
-            if party["id"] in registry:
+            identifier = _party_identifier(party, "contract_parties")
+            if identifier in registry:
                 raise ValueError("شناسهٔ طرف قرارداد تکراری است.")
-            registry.add(party["id"])
+            registry.add(identifier)
     if "price" in document:
         _price(document["price"], "price")
     _staff(document, "document", registry)
