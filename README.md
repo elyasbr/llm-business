@@ -28,6 +28,8 @@ docker.exe compose up -d --build --wait
 
 ### خطای دریافت PyTorch
 
+در مرحلهٔ اول ساخت، فقط بستهٔ CPU پایتورچ از شاخص PyTorch یا فایل محلی نصب می‌شود. در مرحلهٔ بعد، pip همهٔ وابستگی‌ها از جمله `setuptools` را از PyPI دریافت و با `pip check` بررسی می‌کند.
+
 ساخت Docker به‌صورت پیش‌فرض شاخص CPU را از `download-r2.pytorch.org` می‌خواند و برای هر درخواست pip تا ۹۰ ثانیه فرصت می‌دهد. اگر مسیر پیش‌فرض روی شبکهٔ شما پاسخ نداد، می‌توانید `TORCH_INDEX_URL` را در `.env` تنظیم کنید. برای نمونه، جهت استفاده از آدرس اصلی PyTorch در PowerShell:
 
 ```powershell

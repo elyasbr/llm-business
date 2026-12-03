@@ -19,11 +19,12 @@ WORKDIR /app
 COPY requirements-knowledge.txt ./
 RUN --mount=type=bind,source=wheelhouse,target=/wheelhouse \
     if [ -n "$TORCH_WHEEL" ]; then \
-        python -m pip install --no-cache-dir "/wheelhouse/$TORCH_WHEEL"; \
+        python -m pip install --no-cache-dir --no-deps "/wheelhouse/$TORCH_WHEEL"; \
     else \
-        python -m pip install --no-cache-dir --index-url "$TORCH_INDEX_URL" 'torch>=2.6,<3'; \
+        python -m pip install --no-cache-dir --no-deps --index-url "$TORCH_INDEX_URL" 'torch>=2.6,<3'; \
     fi
-RUN python -m pip install --no-cache-dir -r requirements-knowledge.txt
+RUN python -m pip install --no-cache-dir --index-url https://pypi.org/simple -r requirements-knowledge.txt \
+    && python -m pip check
 
 RUN useradd --create-home --uid 10001 knowledge \
     && install -d -o knowledge -g knowledge /data/chroma "$HF_HOME"
