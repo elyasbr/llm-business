@@ -26,6 +26,24 @@ $env:PYTHON_IMAGE = 'python:3.12-slim-bookworm'
 docker.exe compose up -d --build --wait
 ```
 
+### خطای دریافت PyTorch
+
+ساخت Docker به‌صورت پیش‌فرض شاخص CPU را از `download-r2.pytorch.org` می‌خواند و برای هر درخواست pip تا ۹۰ ثانیه فرصت می‌دهد. اگر مسیر پیش‌فرض روی شبکهٔ شما پاسخ نداد، می‌توانید `TORCH_INDEX_URL` را در `.env` تنظیم کنید. برای نمونه، جهت استفاده از آدرس اصلی PyTorch در PowerShell:
+
+```powershell
+$env:TORCH_INDEX_URL = 'https://download.pytorch.org/whl/cpu'
+docker.exe compose up -d --build --wait
+```
+
+پیام `ReadTimeoutError` پیش از `No matching distribution found` معمولاً یعنی pip نتوانسته فهرست بسته‌ها را دریافت کند. تنظیم پروکسی Docker Desktop و دسترسی شبکهٔ آن به شاخص انتخاب‌شده را بررسی کنید.
+
+اگر شاخص PyTorch در دسترس نبود، فایل wheel نسخهٔ CPU متناسب با Python 3.12 و معماری کانتینر را در `wheelhouse/` بگذارید و فقط نام فایل را در `TORCH_WHEEL` تنظیم کنید. در این حالت نصب PyTorch از همان فایل انجام می‌شود و سایر وابستگی‌ها همچنان از PyPI دریافت می‌شوند. نمونه برای Docker لینوکسی روی x86-64:
+
+```powershell
+$env:TORCH_WHEEL = 'torch-2.15.0+cpu-cp312-cp312-manylinux_2_28_x86_64.whl'
+docker.exe compose up -d --build --wait
+```
+
 ## تست با دادهٔ نمونه
 
 1. در Swagger، `POST /api/v1/knowledge/create` را با **Try it out** باز کنید. سند [کلینیک مهر](examples/mehr-clinic.json) از قبل در بدنه آماده است. با **Execute** آن را ثبت کنید. پاسخ موفق `201` است. اگر قبلاً با همان شناسه ثبت کرده‌اید، `409` می‌گیرید.
@@ -70,6 +88,7 @@ docker.exe compose up -d --build --wait
 | `CLINIC_CHROMA_COLLECTION` | نام مجموعه؛ پیش‌فرض `clinic_knowledge`. |
 | `HF_HUB_OFFLINE` | پس از دریافت کامل مدل، با مقدار `1` مدل از کش خوانده می‌شود. |
 | `PYTHON_IMAGE` | آدرس ایمیج پایه برای ساخت در صورت نیاز. |
+| `TORCH_INDEX_URL` | آدرس شاخص بسته‌های CPU پای‌تورچ. |
 
 Docker volume به نام `knowledge-data` داده‌های ChromaDB و `model-cache` کش Hugging Face را نگه می‌دارد. `docker compose down` کانتینر را متوقف و داده‌ها را حفظ می‌کند. گزینهٔ `-v` این volumeها و داده‌های آن‌ها را حذف می‌کند.
 

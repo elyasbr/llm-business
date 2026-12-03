@@ -6,6 +6,8 @@ services:
       context: .
       args:
         PYTHON_IMAGE: ${PYTHON_IMAGE:-ghcr.io/astral-sh/uv:python3.12-bookworm-slim}
+        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download-r2.pytorch.org/whl/cpu}
+        TORCH_WHEEL: ${TORCH_WHEEL:-}
     init: true
     ports:
       - "127.0.0.1:${KNOWLEDGE_PORT:-8080}:8080"
