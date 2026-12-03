@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
-from clinic_i18n import contains_phrase, normalize_persian_text
+from knowledge_text import contains_phrase, normalize_persian_text
 from knowledge_store import KnowledgeStore, embed_passages
 
 

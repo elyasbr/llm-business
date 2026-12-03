@@ -1,22 +1,26 @@
-FROM python:3.12-slim
+ARG PYTHON_IMAGE=python:3.12-slim-bookworm
+FROM ${PYTHON_IMAGE}
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    DASHBOARD_HOST=0.0.0.0 \
-    DASHBOARD_PORT=8080 \
-    CLINIC_DB_PATH=/app/data/clinic.db
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    HF_HOME=/home/knowledge/.cache/huggingface \
+    HF_HUB_DISABLE_TELEMETRY=1 \
+    ANONYMIZED_TELEMETRY=False \
+    OMP_NUM_THREADS=2 \
+    CLINIC_CHROMA_PATH=/data/chroma
 
 WORKDIR /app
+COPY requirements-knowledge.txt ./
+RUN python -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu 'torch>=2.6,<3' \
+    && python -m pip install --no-cache-dir -r requirements-knowledge.txt
 
-COPY requirements.txt ./
-RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt
+RUN useradd --create-home --uid 10001 knowledge \
+    && install -d -o knowledge -g knowledge /data/chroma "$HF_HOME"
+COPY knowledge_server.py knowledge_query.py knowledge_store.py knowledge_text.py ./
+COPY dashboard/swagger/ dashboard/swagger/
+COPY examples/ examples/
 
-COPY clinic_i18n.py clinic_db.py clinic_ai.py knowledge_store.py knowledge_query.py web_dashboard.py gemini_speech.py deepfa_live.py voice_talk.py README_FA.md .env.example requirements-knowledge.txt ./
-COPY dashboard/ ./dashboard/
-
-RUN mkdir -p /app/data
-
+USER knowledge
 EXPOSE 8080
-
-CMD ["python", "web_dashboard.py", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["python", "knowledge_server.py", "--host", "0.0.0.0", "--port", "8080"]

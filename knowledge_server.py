@@ -1,0 +1,229 @@
+"""Standalone HTTP entry point for the Knowledge API and Swagger UI."""
+
+from __future__ import annotations
+
+import argparse
+import hmac
+import json
+import logging
+import os
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+from knowledge_query import DEFAULT_RESULT_LIMIT, MAX_QUERY_LENGTH, MAX_RESULT_LIMIT, query_knowledge
+from knowledge_store import (
+    DEFAULT_COLLECTION,
+    MAX_DOCUMENT_BYTES,
+    DocumentExists,
+    DocumentNotFound,
+    InvalidDocument,
+    KnowledgeStore,
+    document_id,
+)
+
+
+_LOG = logging.getLogger(__name__)
+_ASSET_DIR = Path(__file__).resolve().parent / "dashboard" / "swagger"
+_API_PREFIX = "/api/v1/knowledge"
+_METHODS = "GET, POST, PUT, DELETE, OPTIONS"
+_SWAGGER_INDEX = ("index.html", "text/html; charset=utf-8")
+_ASSETS = {
+    "/docs": _SWAGGER_INDEX,
+    "/docs/knowledge": _SWAGGER_INDEX,
+    "/assets/swagger/swagger-ui.css": ("swagger-ui.css", "text/css; charset=utf-8"),
+    "/assets/swagger/swagger-ui-bundle.js": ("swagger-ui-bundle.js", "text/javascript; charset=utf-8"),
+    "/assets/swagger/swagger-initializer.js": ("swagger-initializer.js", "text/javascript; charset=utf-8"),
+    "/assets/swagger/favicon-32x32.png": ("favicon-32x32.png", "image/png"),
+}
+
+
+class KnowledgeServer(ThreadingHTTPServer):
+    def __init__(self, address: tuple[str, int], store: KnowledgeStore, api_key: str) -> None:
+        self.store = store
+        self.api_key = api_key
+        self.openapi = json.loads((_ASSET_DIR / "knowledge.openapi.json").read_text(encoding="utf-8"))
+        super().__init__(address, KnowledgeHandler)
+
+
+class KnowledgeHandler(BaseHTTPRequestHandler):
+    server: KnowledgeServer
+
+    def _send_json(self, payload: dict[str, Any], status: int = HTTPStatus.OK) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self._send_cors_headers()
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_cors_headers(self) -> None:
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", _METHODS)
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Key")
+
+    def _send_asset(self, filename: str, content_type: str) -> None:
+        body = (_ASSET_DIR / filename).read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json_body(self, length: int) -> tuple[dict[str, Any] | None, str | None]:
+        if length == 0:
+            return {}, None
+        try:
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (UnicodeError, ValueError, RecursionError):
+            return None, "بدنه درخواست باید JSON معتبر باشد."
+        if not isinstance(body, dict):
+            return None, "بدنه JSON باید یک آبجکت باشد."
+        return body, None
+
+    def _is_authorized(self) -> bool:
+        if not self.server.api_key:
+            return True
+        auth = self.headers.get("Authorization", "").strip()
+        supplied = auth[7:].strip() if auth.lower().startswith("bearer ") else self.headers.get("X-API-Key", "").strip()
+        return hmac.compare_digest(supplied.encode("utf-8"), self.server.api_key.encode("utf-8"))
+
+    def _handle_knowledge(self, method: str, path: str, query: dict[str, list[str]]) -> None:
+        action = method, path
+        try:
+            if action in {("POST", "/create"), ("PUT", "/update"), ("POST", "/query")}:
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if length < 0:
+                        raise ValueError
+                except ValueError:
+                    self._send_json(
+                        {"status": "INVALID_JSON", "message": "مقدار Content-Length نامعتبر است."},
+                        HTTPStatus.BAD_REQUEST,
+                    )
+                    return
+                if length > MAX_DOCUMENT_BYTES:
+                    self._send_json(
+                        {"status": "DOCUMENT_TOO_LARGE", "message": "اندازهٔ بدنه نباید از ۶۴ کیلوبایت بیشتر باشد."},
+                        HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                    )
+                    return
+                body, error = self._read_json_body(length)
+                if body is None:
+                    self._send_json({"status": "INVALID_JSON", "message": error}, HTTPStatus.BAD_REQUEST)
+                    return
+                if path == "/query":
+                    text = body.get("query")
+                    limit = body.get("limit", DEFAULT_RESULT_LIMIT)
+                    if not isinstance(text, str) or len(text.strip()) > MAX_QUERY_LENGTH or not any(ch.isalnum() for ch in text):
+                        raise InvalidDocument("فیلد query باید متن معنادار و حداکثر ۱۰۰۰ نویسه باشد.")
+                    if type(limit) is not int or not 1 <= limit <= MAX_RESULT_LIMIT:
+                        raise InvalidDocument("فیلد limit باید عدد صحیح بین ۱ تا ۱۰ باشد.")
+                    self._send_json(query_knowledge(self.server.store, text.strip(), limit))
+                    return
+                replace = method == "PUT"
+                self.server.store.save(body, replace=replace)
+                self._send_json(body, HTTPStatus.OK if replace else HTTPStatus.CREATED)
+                return
+
+            if action in {("GET", "/document"), ("DELETE", "/delete")}:
+                identifiers = query.get("id", [])
+                if len(identifiers) != 1:
+                    raise InvalidDocument("یک شناسهٔ سند در پارامتر id بفرستید.")
+                identifier = document_id(identifiers[0])
+                if method == "GET":
+                    self._send_json(self.server.store.get(identifier))
+                else:
+                    self.server.store.delete(identifier)
+                    self._send_json({"id": identifier, "deleted": True})
+                return
+
+            self._send_json(
+                {"status": "NOT_FOUND", "message": "مسیر پایگاه دانش پیدا نشد."},
+                HTTPStatus.NOT_FOUND,
+            )
+        except InvalidDocument as exc:
+            self._send_json({"status": "INVALID_DOCUMENT", "message": str(exc)}, HTTPStatus.BAD_REQUEST)
+        except DocumentExists:
+            self._send_json(
+                {"status": "ALREADY_EXISTS", "message": "سندی با این شناسه وجود دارد. برای جایگزینی از update استفاده کنید."},
+                HTTPStatus.CONFLICT,
+            )
+        except DocumentNotFound:
+            self._send_json(
+                {"status": "NOT_FOUND", "message": "سندی با این شناسه پیدا نشد."},
+                HTTPStatus.NOT_FOUND,
+            )
+        except Exception:
+            _LOG.exception("Knowledge API operation failed: %s %s", method, path)
+            self._send_json(
+                {"status": "KNOWLEDGE_UNAVAILABLE", "message": "دسترسی به پایگاه دانش یا مدل Embedding ممکن نیست."},
+                HTTPStatus.SERVICE_UNAVAILABLE,
+            )
+
+    def _dispatch(self) -> None:
+        url = urlsplit(self.path)
+        path = url.path.rstrip("/") or "/"
+        if self.command == "GET":
+            if path == "/":
+                self.send_response(HTTPStatus.FOUND)
+                self.send_header("Location", "/docs/knowledge")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if path in _ASSETS:
+                self._send_asset(*_ASSETS[path])
+                return
+            if path == f"{_API_PREFIX}/openapi.json":
+                self._send_json(self.server.openapi)
+                return
+        if path.startswith(f"{_API_PREFIX}/"):
+            if self._is_authorized():
+                self._handle_knowledge(self.command, path[len(_API_PREFIX):], parse_qs(url.query, keep_blank_values=True))
+                return
+            self._send_json(
+                {"error": "Unauthorized", "status": "UNAUTHORIZED", "message": "کلید دسترسی وب‌سرویس معتبر نیست."},
+                HTTPStatus.UNAUTHORIZED,
+            )
+            return
+        self._send_json({"status": "NOT_FOUND", "message": "مسیر پایگاه دانش پیدا نشد."}, HTTPStatus.NOT_FOUND)
+
+    do_GET = _dispatch
+    do_POST = _dispatch
+    do_PUT = _dispatch
+    do_DELETE = _dispatch
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self.send_header("Allow", _METHODS)
+        self._send_cors_headers()
+        self.end_headers()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Exon Knowledge service")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8080)
+    args = parser.parse_args()
+
+    store = KnowledgeStore(
+        Path(os.environ.get("CLINIC_CHROMA_PATH") or "knowledge.chroma"),
+        os.environ.get("CLINIC_CHROMA_COLLECTION") or DEFAULT_COLLECTION,
+    )
+    logging.basicConfig(level=logging.INFO)
+    with KnowledgeServer((args.host, args.port), store, os.environ.get("CLINIC_API_KEY", "").strip()) as server:
+        _LOG.info("Knowledge Swagger listening at http://%s:%s/docs/knowledge", *server.server_address)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()
