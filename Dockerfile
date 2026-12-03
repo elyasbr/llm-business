@@ -28,7 +28,7 @@ RUN python -m pip install --no-cache-dir --index-url https://pypi.org/simple -r 
 
 RUN useradd --create-home --uid 10001 knowledge \
     && install -d -o knowledge -g knowledge /data/chroma "$HF_HOME"
-COPY knowledge_server.py knowledge_query.py knowledge_store.py knowledge_text.py ./
+COPY knowledge_server.py knowledge_query.py knowledge_store.py knowledge_text.py knowledge_assets.py ./
 COPY dashboard/swagger/ dashboard/swagger/
 COPY examples/ examples/
 

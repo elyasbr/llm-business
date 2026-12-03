@@ -20,6 +20,20 @@
         "تپش قلب",
         "فشار خون",
         "نوار قلب"
+      ],
+      "price": [
+        {
+          "currency": "IRR",
+          "amount": 3000000
+        },
+        {
+          "currency": "USD",
+          "amount": 100
+        }
+      ],
+      "contract_parties": [
+        "org-social-security",
+        "org-health-insurance"
       ]
     },
     {
@@ -31,6 +45,42 @@
         "اکو قلب",
         "بررسی دریچه قلب",
         "عملکرد قلب"
+      ],
+      "price": [
+        {
+          "currency": "IRR",
+          "amount": 8000000
+        },
+        {
+          "currency": "USD",
+          "amount": 160
+        }
+      ],
+      "contract_parties": [
+        "org-social-security"
+      ]
+    },
+    {
+      "id": "service-103",
+      "name": "ویزیت متخصص پوست و مو",
+      "description": "معاینه و مشاورهٔ پوست و مو",
+      "specialty": "پوست و مو",
+      "keywords": [
+        "مشاوره پوست",
+        "آکنه"
+      ],
+      "price": [
+        {
+          "currency": "IRR",
+          "amount": 2500000
+        },
+        {
+          "currency": "USD",
+          "amount": 70
+        }
+      ],
+      "contract_parties": [
+        "org-health-insurance"
       ]
     }
   ],
@@ -52,6 +102,38 @@
       "services": [
         "service-101",
         "service-102"
+      ],
+      "last_name": "محمدی",
+      "supported_organizations": [
+        "org-social-security"
+      ],
+      "service_prices": [
+        {
+          "service_id": "service-101",
+          "price": [
+            {
+              "currency": "IRR",
+              "amount": 3500000
+            },
+            {
+              "currency": "USD",
+              "amount": 110
+            }
+          ]
+        },
+        {
+          "service_id": "service-102",
+          "price": [
+            {
+              "currency": "IRR",
+              "amount": 8000000
+            },
+            {
+              "currency": "USD",
+              "amount": 160
+            }
+          ]
+        }
       ]
     },
     {
@@ -67,12 +149,43 @@
         "لیزر پوست",
         "جوانسازی"
       ],
-      "services": []
+      "services": [
+        "service-103"
+      ],
+      "last_name": "احمدی",
+      "supported_organizations": [
+        "org-health-insurance"
+      ],
+      "service_prices": [
+        {
+          "service_id": "service-103",
+          "price": [
+            {
+              "currency": "IRR",
+              "amount": 2800000
+            },
+            {
+              "currency": "USD",
+              "amount": 80
+            }
+          ]
+        }
+      ]
     }
   ],
   "location": {
     "city": "تهران",
     "address": "خیابان ولیعصر"
   },
-  "language": "fa"
+  "language": "fa",
+  "contract_parties": [
+    {
+      "id": "org-social-security",
+      "name": "سازمان تأمین اجتماعی"
+    },
+    {
+      "id": "org-health-insurance",
+      "name": "سازمان بیمه سلامت"
+    }
+  ]
 }

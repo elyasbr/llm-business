@@ -60,7 +60,7 @@ docker.exe compose up -d --build
 ## تست با دادهٔ نمونه
 
 1. در Swagger، `POST /api/v1/knowledge/create` را با **Try it out** باز کنید. سند [کلینیک مهر](examples/mehr-clinic.json) از قبل در بدنه آماده است. با **Execute** آن را ثبت کنید. پاسخ موفق `201` است. اگر قبلاً با همان شناسه ثبت کرده‌اید، `409` می‌گیرید.
-2. `POST /api/v1/knowledge/query` را با `{"query":"چه پزشکی اکو قلب انجام می‌دهد؟","limit":1}` اجرا کنید. پاسخ نمونه `SHOW_DOCTOR` و «دکتر علی محمدی» است.
+2. `POST /api/v1/knowledge/query` را با `{"business_id":"business-1001","query":"محمدی","limit":1}` اجرا کنید. پاسخ نمونه `SHOW_DOCTOR` و «دکتر علی محمدی» است.
 3. `GET /api/v1/knowledge/document` را با `id=business-1001` اجرا کنید تا JSON ذخیره‌شده را ببینید.
 4. برای تمرین ویرایش و حذف، یک کپی از نمونه با `id` و `business_id` برابر `business-test-call` ثبت کنید. در `PUT /api/v1/knowledge/update` کل سند را با همان شناسه و یک توضیح تازه بفرستید. تغییر را با `GET` بررسی کنید. سپس در `DELETE /api/v1/knowledge/delete` فقط `business-test-call` را وارد کنید. `GET` با همین شناسه پس از حذف باید `404` بدهد.
 
@@ -72,9 +72,24 @@ docker.exe compose up -d --build
 | GET | `/api/v1/knowledge/document?id=…` | بازخوانی کل JSON ذخیره‌شده با شناسهٔ سند. |
 | PUT | `/api/v1/knowledge/update` | نسخهٔ کامل سند با `id` قبلی. محتوا و Embedding همان رکورد جایگزین می‌شوند. |
 | DELETE | `/api/v1/knowledge/delete?id=…` | حذف سند و Embedding متناظر با شناسه. |
-| POST | `/api/v1/knowledge/query` | سؤال `query` و تعداد اختیاری `limit` از ۱ تا ۱۰. پیش‌فرض ۳ است. |
+| POST | `/api/v1/knowledge/query` | شناسهٔ اجباری `business_id`، سؤال `query` و تعداد اختیاری `limit` از ۱ تا ۱۰. پیش‌فرض ۳ است. |
 
 در ثبت و ویرایش، `id` باید رشته‌ای بین ۱ تا ۲۵۶ نویسه باشد. سند می‌تواند فیلدهای اضافی و ساختار تودرتو داشته باشد. Query تا ۱۰۰۰ نویسه متن می‌پذیرد. شناسهٔ موجود در عملیات ثبت، HTTP 409 و شناسهٔ غایب در بازخوانی، ویرایش و حذف، HTTP 404 برمی‌گرداند.
+
+### محدودهٔ جست‌وجو و داده‌های کلینیک
+
+Exon باید در هر درخواست `business_id` دقیقِ درمانگاه یا بیمارستان را بفرستد. ChromaDB قبل از بازیابی نتایج با همین شناسه فیلتر می‌شود. شناسهٔ نامشخص با `NO_MATCH` پاسخ می‌گیرد و درخواست فاقد شناسه معتبر `400` می‌گیرد. اسناد قدیمیِ فاقد فراداده هنگام بازشدن Collection دسته‌بندی می‌شوند. اگر سند `business_id` نداشته باشد، شناسهٔ همان سند محدودهٔ خودش است. در ورود مستقیم به ChromaDB نیز `business_id` را هم در بدنهٔ سند و هم در `metadatas` هر رکورد بگذارید.
+
+| فیلد | کاربرد |
+|---|---|
+| `contract_parties` | فهرست طرف‌های قرارداد کسب‌وکار، شامل `id` و `name`. |
+| `services[].price` | نرخ عمومی خدمت با دو مبلغ `IRR` و `USD`. ۳۰۰٬۰۰۰ تومان برابر ۳٬۰۰۰٬۰۰۰ ریال است. دلار به‌صورت مبلغ مستقل ثبت می‌شود. |
+| `services[].contract_parties` | شناسهٔ سازمان‌های طرف قرارداد برای همان خدمت. |
+| `staff[].supported_organizations` | شناسهٔ سازمان‌های پشتیبانی‌شده توسط همان پزشک. |
+| `staff[].service_prices` | نرخ اختصاصی پزشک، شامل `service_id` و `price`. شناسه باید در `services` همان پزشک باشد. |
+| `staff[].last_name` | نام خانوادگی برای جست‌وجوی مستقیم. در سندهای قدیمی، آخرین بخش نام نمایشی برای تطبیق استفاده می‌شود. |
+
+مبلغ‌های عددی در `results[].asset.price` و متن آمادهٔ نمایش در `results[].asset.price_display` می‌آیند. نمونهٔ متن `۳٬۰۰۰٬۰۰۰ ریال -  ۱۰۰ دلار` است. در صورت نبود قیمت، متن `null` است. برای هر خدمت پزشک هم `asset.services[].price_display` در دسترس است. برای «قیمت متخصص قلب چقدره؟» تعرفهٔ عمومی خدمت و برای «قیمت ویزیت دکتر محمدی چقدره؟» تعرفهٔ همان متخصص برمی‌گردد. نرخ عمومی در صورت نبود تعرفهٔ اختصاصی استفاده می‌شود. آرایهٔ خالی یعنی قیمت ثبت نشده است. قیمت‌های نمونه صرفاً برای تست هستند. برای پزشک، `asset.services` قیمت خدمات و `asset.supported_organizations` نام سازمان‌ها را دارد.
 
 ### پاسخ Knowledge Query
 
@@ -122,6 +137,7 @@ Docker volume به نام `knowledge-data` داده‌های ChromaDB و `model-
 | `knowledge_server.py` | ورودی HTTP مستقل و Swagger UI |
 | `knowledge_store.py` | ذخیرهٔ سند، تولید بردار و بازیابی از ChromaDB |
 | `knowledge_query.py` و `knowledge_text.py` | رتبه‌بندی نتایج، عادی‌سازی متن و انتخاب Action |
+| `knowledge_assets.py` | اعتبارسنجی ارز، قیمت خدمات و شناسهٔ طرف‌های قرارداد |
 | `dashboard/swagger/` | رابط Swagger و مشخصات API |
 | `examples/mehr-clinic.json` | دادهٔ نمونه برای ثبت و آزمایش |
 | `Dockerfile` و `compose.yaml` | ساخت و اجرای سرویس همراه با فضای ماندگار داده و مدل |

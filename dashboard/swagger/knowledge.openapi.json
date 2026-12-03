@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "API پایگاه دانش معنایی کلینیک",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "description": "سند JSON همراه Embedding در **ChromaDB** ذخیره می‌شود. **Knowledge Query** سؤال Exon را می‌گیرد و اطلاعات مرتبط و Action پیشنهادی را برمی‌گرداند. نمونهٔ کلینیک تخصصی مهر برای ثبت و آزمایش آماده است. وضعیت مدل را قبل از ثبت در [/readyz](/readyz) بررسی کنید."
   },
   "servers": [{"url":"/","description":"سرور فعلی"}],
@@ -14,17 +14,41 @@
         "tags": ["جست‌وجوی معنایی Exon"],
         "operationId": "queryKnowledge",
         "summary": "Knowledge Query | بازیابی اطلاعات و پیشنهاد Action",
-        "description": "سؤال فارسی یا چندزبانه دربارهٔ کسب‌وکار، پزشک، تخصص یا خدمت را به جست‌وجوی معنایی در ChromaDB می‌فرستد. Action بر پایهٔ نوع بهترین نتیجه تعیین می‌شود. هر نتیجه شامل شناسهٔ اصلی، شناسهٔ سند منبع، دادهٔ مرتبط و امتیاز شباهت است.",
+        "description": "سؤال فارسی یا چندزبانه را فقط در business_id ارسالی در ChromaDB جست‌وجو می‌کند. قیمت و اطلاعات طرف‌های قرارداد در asset برمی‌گردد. Action بر پایهٔ نوع بهترین نتیجه تعیین می‌شود. هر نتیجه شامل شناسهٔ اصلی، شناسهٔ سند منبع، دادهٔ مرتبط و امتیاز شباهت است.",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {"$ref":"#/components/schemas/KnowledgeQuery"},
               "examples": {
-                "service": {"summary":"خدمت اکوکاردیوگرافی","value":{"query":"کجا اکو قلب انجام می‌دهند؟","limit":1}},
-                "doctor": {"summary":"پزشک ارائه‌دهندهٔ اکو","value":{"query":"چه پزشکی اکو قلب انجام می‌دهد؟","limit":1}},
-                "specialty": {"summary":"تخصص‌های یک کلینیک","value":{"query":"کلینیک مهر چه تخصص‌هایی دارد؟","limit":3}},
-                "business": {"summary":"نشانی کلینیک","value":{"query":"آدرس کلینیک تخصصی مهر چیست؟","limit":1}}
+                "surname": {
+                  "summary": "جست‌وجو با نام خانوادگی",
+                  "value": {"business_id": "business-1001", "query": "محمدی", "limit": 1}
+                },
+                "price": {
+                  "summary": "قیمت خدمت در کلینیک",
+                  "value": {"business_id": "business-1001", "query": "قیمت متخصص قلب چقدره؟", "limit": 1}
+                },
+                "doctor_price": {
+                  "summary": "قیمت مختص متخصص",
+                  "value": {"business_id": "business-1001", "query": "قیمت ویزیت دکتر محمدی چقدره؟", "limit": 1}
+                },
+                "service": {
+                  "summary": "خدمت اکوکاردیوگرافی",
+                  "value": {"business_id": "business-1001", "query": "کجا اکو قلب انجام می‌دهند؟", "limit": 1}
+                },
+                "doctor": {
+                  "summary": "پزشک ارائه‌دهندهٔ اکو",
+                  "value": {"business_id": "business-1001", "query": "چه پزشکی اکو قلب انجام می‌دهد؟", "limit": 1}
+                },
+                "specialty": {
+                  "summary": "تخصص‌های یک کلینیک",
+                  "value": {"business_id": "business-1001", "query": "کلینیک مهر چه تخصص‌هایی دارد؟", "limit": 3}
+                },
+                "business": {
+                  "summary": "نشانی کلینیک",
+                  "value": {"business_id": "business-1001", "query": "آدرس کلینیک تخصصی مهر چیست؟", "limit": 1}
+                }
               }
             }
           }
@@ -36,22 +60,46 @@
               "application/json": {
                 "schema": {"$ref":"#/components/schemas/KnowledgeQueryResult"},
                 "examples": {
-                  "service": {
-                    "summary": "نتیجهٔ خدمت",
+                  "doctor_price": {
+                    "summary": "قیمت ویزیت دکتر محمدی",
                     "value": {
                       "action": "SHOW_SERVICE",
-                      "results": [{
-                        "type": "service",
-                        "id": "service-102",
-                        "name": "اکوکاردیوگرافی",
-                        "document_id": "business-1001",
-                        "business": {"id":"business-1001","name":"کلینیک تخصصی مهر","location":{"city":"تهران","address":"خیابان ولیعصر"}},
-                        "data": {"id":"service-102","name":"اکوکاردیوگرافی","description":"بررسی ساختار و عملکرد قلب با استفاده از امواج صوتی","specialty":"قلب و عروق","keywords":["اکو قلب","بررسی دریچه قلب","عملکرد قلب"]},
-                        "score": 0.89
-                      }]
+                      "results": [
+                        {
+                          "type": "service",
+                          "id": "service-101",
+                          "name": "ویزیت متخصص قلب",
+                          "document_id": "business-1001",
+                          "business": {
+                            "id": "business-1001",
+                            "name": "کلینیک تخصصی مهر",
+                            "location": {"city": "تهران", "address": "خیابان ولیعصر"}
+                          },
+                          "data": {
+                            "id": "service-101",
+                            "name": "ویزیت متخصص قلب",
+                            "description": "بررسی و تشخیص بیماری های قلبی و عروقی",
+                            "specialty": "قلب و عروق",
+                            "keywords": ["درد قفسه سینه", "تپش قلب", "فشار خون", "نوار قلب"],
+                            "price": [{"currency": "IRR", "amount": 3000000}, {"currency": "USD", "amount": 100}],
+                            "contract_parties": ["org-social-security", "org-health-insurance"]
+                          },
+                          "score": 0.87,
+                          "asset": {
+                            "price": [{"currency": "IRR", "amount": 3500000}, {"currency": "USD", "amount": 110}],
+                            "price_display": "۳٬۵۰۰٬۰۰۰ ریال -  ۱۱۰ دلار",
+                            "doctor_id": "person-501",
+                            "doctor_name": "دکتر علی محمدی",
+                            "contract_parties": [
+                              {"id": "org-social-security", "name": "سازمان تأمین اجتماعی"},
+                              {"id": "org-health-insurance", "name": "سازمان بیمه سلامت"}
+                            ]
+                          }
+                        }
+                      ]
                     }
                   },
-                  "no_match": {"summary":"بدون نتیجه","value":{"action":"NO_MATCH","results":[]}}
+                  "no_match": {"summary": "بدون نتیجه", "value": {"action": "NO_MATCH", "results": []}}
                 }
               }
             }
@@ -224,11 +272,29 @@
     },
     "schemas": {
       "KnowledgeQuery": {
-        "type":"object",
-        "required":["query"],
-        "properties":{
-          "query":{"type":"string","minLength":1,"maxLength":1000,"description":"سؤال یا عبارت جست‌وجوی Exon."},
-          "limit":{"type":"integer","minimum":1,"maximum":10,"default":3,"description":"حداکثر تعداد نتایج."}
+        "type": "object",
+        "required": ["business_id", "query"],
+        "properties": {
+          "business_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "example": "business-1001",
+            "description": "شناسهٔ کسب‌وکار ارسالی از Exon. جست‌وجو فقط در این محدوده انجام می‌شود."
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "description": "سؤال یا عبارت جست‌وجوی Exon."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "default": 3,
+            "description": "حداکثر تعداد نتایج."
+          }
         }
       },
       "KnowledgeQueryResult": {
@@ -244,19 +310,35 @@
         }
       },
       "KnowledgeHit": {
-        "type":"object",
-        "required":["type","id","name","document_id","business","data","score"],
-        "properties":{
-          "type":{"type":"string","enum":["business","doctor","specialty","service"]},
-          "id":{"type":"string","description":"شناسهٔ نتیجه. برای تخصص استخراج‌شده، نام تخصص شناسه است."},
-          "name":{"type":"string"},
-          "document_id":{"type":"string","description":"شناسهٔ سند اصلی در ChromaDB."},
-          "business":{
-            "type":"object","nullable":true,"required":["id","name"],
-            "properties":{"id":{"type":"string"},"name":{"type":"string","nullable":true},"location":{"type":"object","additionalProperties":true}}
+        "type": "object",
+        "required": ["type", "id", "name", "document_id", "business", "data", "score"],
+        "properties": {
+          "type": {"type": "string", "enum": ["business", "doctor", "specialty", "service"]},
+          "id": {"type": "string", "description": "شناسهٔ نتیجه. برای تخصص استخراج‌شده، نام تخصص شناسه است."},
+          "name": {"type": "string"},
+          "document_id": {"type": "string", "description": "شناسهٔ سند اصلی در ChromaDB."},
+          "business": {
+            "type": "object",
+            "nullable": true,
+            "required": ["id", "name"],
+            "properties": {
+              "id": {"type": "string"},
+              "name": {"type": "string", "nullable": true},
+              "location": {"type": "object", "additionalProperties": true}
+            }
           },
-          "data":{"type":"object","additionalProperties":true,"description":"دادهٔ مرتبط از سند اصلی. برای تخصص، شناسهٔ خدمات و پزشکان مرتبط."},
-          "score":{"type":"number","minimum":-1,"maximum":1,"description":"شباهت کسینوسی برای تفسیر نسبی نتیجه، بدون معنی احتمال."}
+          "data": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "دادهٔ مرتبط از سند اصلی. برای تخصص، شناسهٔ خدمات و پزشکان مرتبط."
+          },
+          "score": {
+            "type": "number",
+            "minimum": -1,
+            "maximum": 1,
+            "description": "شباهت کسینوسی برای تفسیر نسبی نتیجه، بدون معنی احتمال."
+          },
+          "asset": {"$ref": "#/components/schemas/KnowledgeAsset"}
         }
       },
       "KnowledgeDocument": {
@@ -269,10 +351,108 @@
             "maxLength": 256,
             "example": "business-1001",
             "description": "شناسهٔ یکتای سند در ChromaDB."
-          }
+          },
+          "business_id": {
+            "type": "string",
+            "example": "business-1001",
+            "description": "شناسهٔ کسب‌وکار مادر. اگر ارسال نشود شناسهٔ سند محدودهٔ خودش است."
+          },
+          "contract_parties": {"type": "array", "items": {"$ref": "#/components/schemas/ContractParty"}},
+          "services": {"type": "array", "items": {"$ref": "#/components/schemas/KnowledgeService"}},
+          "staff": {"type": "array", "items": {"$ref": "#/components/schemas/KnowledgeStaff"}}
         },
         "additionalProperties": true,
         "description": "محتوای اصلی به صورت یک آبجکت JSON ارسال و بازخوانی می‌شود."
+      },
+      "PriceAmount": {
+        "type": "object",
+        "required": ["currency", "amount"],
+        "properties": {"currency": {"type": "string", "enum": ["IRR", "USD"]}, "amount": {"type": "number", "minimum": 0}}
+      },
+      "ContractParty": {
+        "type": "object",
+        "required": ["id", "name"],
+        "properties": {"id": {"type": "string"}, "name": {"type": "string"}}
+      },
+      "KnowledgeService": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "id": {"type": "string"},
+          "name": {"type": "string"},
+          "price": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {"$ref": "#/components/schemas/PriceAmount"},
+            "description": "یک مبلغ IRR به ریال و یک مبلغ USD به دلار."
+          },
+          "contract_parties": {"type": "array", "items": {"type": "string"}, "uniqueItems": true}
+        }
+      },
+      "KnowledgeStaff": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "id": {"type": "string"},
+          "name": {"type": "string"},
+          "last_name": {"type": "string"},
+          "services": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+          "supported_organizations": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+          "service_prices": {"type": "array", "items": {"$ref": "#/components/schemas/StaffServicePrice"}}
+        }
+      },
+      "StaffServicePrice": {
+        "type": "object",
+        "required": ["service_id", "price"],
+        "properties": {
+          "service_id": {"type": "string"},
+          "price": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {"$ref": "#/components/schemas/PriceAmount"},
+            "description": "یک مبلغ IRR به ریال و یک مبلغ USD به دلار."
+          }
+        }
+      },
+      "KnowledgeAsset": {
+        "type": "object",
+        "description": "اطلاعات قابل نمایش برای قیمت، ارائه‌دهنده و طرف‌های قرارداد. آرایهٔ خالی یعنی قیمت ثبت نشده است.",
+        "properties": {
+          "price": {"type": "array", "items": {"$ref": "#/components/schemas/PriceAmount"}},
+          "price_display": {"type": "string", "nullable": true, "example": "۳٬۰۰۰٬۰۰۰ ریال -  ۱۰۰ دلار"},
+          "doctor_id": {"type": "string"},
+          "doctor_name": {"type": "string"},
+          "contract_parties": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id"],
+              "properties": {"id": {"type": "string"}, "name": {"type": "string"}}
+            }
+          },
+          "supported_organizations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id"],
+              "properties": {"id": {"type": "string"}, "name": {"type": "string"}}
+            }
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "service_id": {"type": "string"},
+                "name": {"type": "string", "nullable": true},
+                "price": {"type": "array", "items": {"$ref": "#/components/schemas/PriceAmount"}},
+                "price_display": {"type": "string", "nullable": true, "example": "۳٬۰۰۰٬۰۰۰ ریال -  ۱۰۰ دلار"}
+              }
+            }
+          }
+        }
       },
       "DeleteResult": {
         "type": "object",
@@ -303,21 +483,34 @@
           "business_name": "کلینیک تخصصی مهر",
           "business_type": "medical_clinic",
           "description": "کلینیک تخصصی ارائه دهنده خدمات پزشکی، زیبایی و درمانی",
-          "categories": ["پزشکی","درمان","زیبایی"],
+          "categories": ["پزشکی", "درمان", "زیبایی"],
           "services": [
             {
               "id": "service-101",
               "name": "ویزیت متخصص قلب",
               "description": "بررسی و تشخیص بیماری های قلبی و عروقی",
               "specialty": "قلب و عروق",
-              "keywords": ["درد قفسه سینه","تپش قلب","فشار خون","نوار قلب"]
+              "keywords": ["درد قفسه سینه", "تپش قلب", "فشار خون", "نوار قلب"],
+              "price": [{"currency": "IRR", "amount": 3000000}, {"currency": "USD", "amount": 100}],
+              "contract_parties": ["org-social-security", "org-health-insurance"]
             },
             {
               "id": "service-102",
               "name": "اکوکاردیوگرافی",
               "description": "بررسی ساختار و عملکرد قلب با استفاده از امواج صوتی",
               "specialty": "قلب و عروق",
-              "keywords": ["اکو قلب","بررسی دریچه قلب","عملکرد قلب"]
+              "keywords": ["اکو قلب", "بررسی دریچه قلب", "عملکرد قلب"],
+              "price": [{"currency": "IRR", "amount": 8000000}, {"currency": "USD", "amount": 160}],
+              "contract_parties": ["org-social-security"]
+            },
+            {
+              "id": "service-103",
+              "name": "ویزیت متخصص پوست و مو",
+              "description": "معاینه و مشاورهٔ پوست و مو",
+              "specialty": "پوست و مو",
+              "keywords": ["مشاوره پوست", "آکنه"],
+              "price": [{"currency": "IRR", "amount": 2500000}, {"currency": "USD", "amount": 70}],
+              "contract_parties": ["org-health-insurance"]
             }
           ],
           "staff": [
@@ -326,9 +519,21 @@
               "name": "دکتر علی محمدی",
               "role": "doctor",
               "specialty": "قلب و عروق",
-              "sub_specialties": ["نارسایی قلب","بیماری های عروق کرونر"],
-              "expertise": ["تشخیص بیماری قلبی","اکوکاردیوگرافی","نوار قلب"],
-              "services": ["service-101","service-102"]
+              "sub_specialties": ["نارسایی قلب", "بیماری های عروق کرونر"],
+              "expertise": ["تشخیص بیماری قلبی", "اکوکاردیوگرافی", "نوار قلب"],
+              "services": ["service-101", "service-102"],
+              "last_name": "محمدی",
+              "supported_organizations": ["org-social-security"],
+              "service_prices": [
+                {
+                  "service_id": "service-101",
+                  "price": [{"currency": "IRR", "amount": 3500000}, {"currency": "USD", "amount": 110}]
+                },
+                {
+                  "service_id": "service-102",
+                  "price": [{"currency": "IRR", "amount": 8000000}, {"currency": "USD", "amount": 160}]
+                }
+              ]
             },
             {
               "id": "person-502",
@@ -336,12 +541,24 @@
               "role": "doctor",
               "specialty": "پوست و مو",
               "sub_specialties": ["زیبایی پوست"],
-              "expertise": ["درمان آکنه","لیزر پوست","جوانسازی"],
-              "services": []
+              "expertise": ["درمان آکنه", "لیزر پوست", "جوانسازی"],
+              "services": ["service-103"],
+              "last_name": "احمدی",
+              "supported_organizations": ["org-health-insurance"],
+              "service_prices": [
+                {
+                  "service_id": "service-103",
+                  "price": [{"currency": "IRR", "amount": 2800000}, {"currency": "USD", "amount": 80}]
+                }
+              ]
             }
           ],
-          "location": {"city":"تهران","address":"خیابان ولیعصر"},
-          "language": "fa"
+          "location": {"city": "تهران", "address": "خیابان ولیعصر"},
+          "language": "fa",
+          "contract_parties": [
+            {"id": "org-social-security", "name": "سازمان تأمین اجتماعی"},
+            {"id": "org-health-insurance", "name": "سازمان بیمه سلامت"}
+          ]
         }
       }
     },
