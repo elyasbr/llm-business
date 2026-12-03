@@ -87,6 +87,7 @@
                           "score": 0.87,
                           "asset": {
                             "price": [{"currency": "IRR", "amount": 3500000}, {"currency": "USD", "amount": 110}],
+                            "price_display": "۳٬۵۰۰٬۰۰۰ ریال -  ۱۱۰ دلار",
                             "doctor_id": "person-501",
                             "doctor_name": "دکتر علی محمدی",
                             "contract_parties": [
@@ -420,6 +421,7 @@
         "description": "اطلاعات قابل نمایش برای قیمت، ارائه‌دهنده و طرف‌های قرارداد. آرایهٔ خالی یعنی قیمت ثبت نشده است.",
         "properties": {
           "price": {"type": "array", "items": {"$ref": "#/components/schemas/PriceAmount"}},
+          "price_display": {"type": "string", "nullable": true, "example": "۳٬۰۰۰٬۰۰۰ ریال -  ۱۰۰ دلار"},
           "doctor_id": {"type": "string"},
           "doctor_name": {"type": "string"},
           "contract_parties": {
@@ -445,7 +447,8 @@
               "properties": {
                 "service_id": {"type": "string"},
                 "name": {"type": "string", "nullable": true},
-                "price": {"type": "array", "items": {"$ref": "#/components/schemas/PriceAmount"}}
+                "price": {"type": "array", "items": {"$ref": "#/components/schemas/PriceAmount"}},
+                "price_display": {"type": "string", "nullable": true, "example": "۳٬۰۰۰٬۰۰۰ ریال -  ۱۰۰ دلار"}
               }
             }
           }

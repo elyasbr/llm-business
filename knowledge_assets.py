@@ -1,7 +1,30 @@
 """Validate the optional commercial fields in business knowledge documents."""
 
+from decimal import Decimal
 from math import isfinite
 from typing import Any
+
+
+_PERSIAN_NUMBER = str.maketrans("0123456789,.", "۰۱۲۳۴۵۶۷۸۹٬٫")
+
+
+def price_display(prices: list[dict[str, Any]]) -> str | None:
+    amounts = {
+        price.get("currency"): price["amount"]
+        for price in prices
+        if price.get("currency") in ("IRR", "USD")
+        and type(price.get("amount")) in (int, float)
+        and (type(price["amount"]) is int or isfinite(price["amount"]))
+    }
+    labels = []
+    for currency, label in (("IRR", "ریال"), ("USD", "دلار")):
+        if currency not in amounts:
+            continue
+        formatted = format(Decimal(str(amounts[currency])), ",f")
+        if "." in formatted:
+            formatted = formatted.rstrip("0").rstrip(".")
+        labels.append(f"{formatted.translate(_PERSIAN_NUMBER)} {label}")
+    return " -  ".join(labels) if labels else None
 
 
 def _identifier(value: Any) -> bool:

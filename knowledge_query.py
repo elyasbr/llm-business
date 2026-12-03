@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
+from knowledge_assets import price_display
 from knowledge_text import contains_phrase, normalize_persian_text
 from knowledge_store import KnowledgeStore, embed_passages
 
@@ -69,6 +70,9 @@ class _Entity:
                 **(self.asset or {}), "price": provider_asset["price"] or (self.asset or {}).get("price", []),
                 "doctor_id": provider.identifier, "doctor_name": provider.name,
             }
+        asset = result.get("asset")
+        if asset is not None and "price" in asset:
+            result["asset"] = {**asset, "price_display": price_display(asset["price"])}
         return result
 
 
@@ -129,9 +133,10 @@ def _doctor_asset(
     linked_services = []
     for identifier in _strings(person.get("services")):
         service = services.get(identifier, {})
+        price = overrides.get(identifier, _records(service.get("price")))
         linked_services.append({
             "service_id": identifier, "name": service.get("name"),
-            "price": overrides.get(identifier, _records(service.get("price"))),
+            "price": price, "price_display": price_display(price),
         })
     return {
         "services": linked_services,
