@@ -1,57 +1,37 @@
-# کلینیک سلامت | پایگاه دانش معنایی برای Exon
+# سرویس Knowledge برای Exon
 
-این پروژه رابط ثبت و مدیریت اسناد JSON و جست‌وجوی معنایی برای Exon را ارائه می‌کند. اسناد و بردارهای چندزبانه در **ChromaDB** ذخیره می‌شوند. سرویس **Knowledge Query** سؤال را دریافت می‌کند و اطلاعات کسب‌وکار، پزشک، تخصص یا خدمت را همراه با Action پیشنهادی برمی‌گرداند. داشبورد و رزروهای نسخهٔ اولیه نیز با SQLite در دسترس‌اند.
+سرویس مستقل مدیریت اسناد JSON و جست‌وجوی معنایی برای Exon. ChromaDB اصل سند و بردار متن را ذخیره می‌کند. Knowledge Query از روی سؤال فارسی یا چندزبانه، اطلاعات کسب‌وکار، پزشک، تخصص یا خدمت و `Action` پیشنهادی را برمی‌گرداند.
 
-## راه‌اندازی سریع در ویندوز
+## اجرای سریع با Docker
 
-پیش‌نیاز اجرای نمونه، **Python 3.12** است. دستورات زیر را در PowerShell و از پوشهٔ پروژه اجرا کنید.
-
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-knowledge.txt
-.\.venv\Scripts\python.exe -c "from knowledge_store import embedding_model; embedding_model()"
-.\.venv\Scripts\python.exe web_dashboard.py --port 8080 --db-path clinic-demo.db
-```
-
-آماده‌سازی اول مدل، وزن‌های `intfloat/multilingual-e5-base` را از Hugging Face دریافت می‌کند. مدل پس از آن روی CPU اجرا می‌شود. در Linux یا macOS می‌توانید با `python3.12 -m venv .venv` محیط بسازید و در دستورهای نصب و اجرا از `.venv/bin/python` استفاده کنید.
-
-| صفحه | آدرس محلی |
-|---|---|
-| Swagger پایگاه دانش و Exon | [`/docs/knowledge`](http://127.0.0.1:8080/docs/knowledge) |
-| فایل OpenAPI پایگاه دانش | [`/api/v1/knowledge/openapi.json`](http://127.0.0.1:8080/api/v1/knowledge/openapi.json) |
-| داشبورد کلینیک | [`/`](http://127.0.0.1:8080/) |
-| Swagger رزرو و داشبورد | [`/docs`](http://127.0.0.1:8080/docs) |
-| Swagger نمونهٔ پاسخ مبتنی بر کلیدواژه | [`/docs/assistant`](http://127.0.0.1:8080/docs/assistant) |
-
-اگر پورت انتخاب‌شده اشغال باشد، آدرس واقعی در خروجی دستور اجرا چاپ می‌شود.
-
-## تست با اطلاعات کلینیک مهر
-
-فایل [`examples/mehr-clinic.json`](examples/mehr-clinic.json) یک سند کامل نمونه با خدمات، کارکنان، تخصص‌ها و کلیدواژه‌ها دارد. همین نمونه در Swagger آمادهٔ اجراست.
-
-1. در Swagger، عملیات `POST /api/v1/knowledge/create` را باز کنید و با **Try it out** و **Execute** نمونه را ثبت کنید. شناسهٔ نمونه `business-1001` است.
-2. برای بازخوانی کامل، `GET /api/v1/knowledge/document` را با `id=business-1001` اجرا کنید.
-3. مسیر `POST /api/v1/knowledge/query` را با سؤال «کجا اکو قلب انجام می‌دهند؟» اجرا کنید. نتیجهٔ نمونه خدمت اکوکاردیوگرافی با Action برابر `SHOW_SERVICE` است.
-4. برای ویرایش، نسخهٔ کامل سند را با همان `id` به `PUT /api/v1/knowledge/update` بدهید. برای حذف سند آزمایشی، `DELETE /api/v1/knowledge/delete` را با همان `id` اجرا کنید.
-
-همین ثبت و جست‌وجو در PowerShell
+روی ویندوز، Docker Desktop را باز کنید و مطمئن شوید Linux containers فعال است. این دستورها را در پوشهٔ همین نسخه اجرا کنید.
 
 ```powershell
-$root = 'http://127.0.0.1:8080/api/v1/knowledge'
-
-Invoke-RestMethod -Method Post -Uri "$root/create" `
-  -ContentType 'application/json; charset=utf-8' `
-  -InFile './examples/mehr-clinic.json'
-
-$body = @{
-  query = 'کجا اکو قلب انجام می‌دهند؟'
-  limit = 1
-} | ConvertTo-Json -Compress
-
-Invoke-RestMethod -Method Post -Uri "$root/query" `
-  -ContentType 'application/json; charset=utf-8' -Body $body |
-  ConvertTo-Json -Depth 10
+docker.exe compose up -d --build --wait
+docker.exe compose ps
 ```
+
+[Swagger](http://127.0.0.1:8080/docs/knowledge) و [مشخصات OpenAPI](http://127.0.0.1:8080/api/v1/knowledge/openapi.json) روی سیستم اجراکننده در دسترس‌اند. برای دیدن گزارش اجرا می‌توانید `docker.exe compose logs -f knowledge` را بزنید. در لینوکس و macOS از `docker` استفاده کنید.
+
+ساخت اول اتصال به رجیستری ایمیج و دریافت وابستگی‌های پایتون را لازم دارد. برای آماده‌کردن مدل پیش از دمو، این دستور را اجرا کنید. مدل `intfloat/multilingual-e5-base` در اجرای نخست از Hugging Face دریافت و در Docker volume ذخیره می‌شود. وزن‌ها حدود یک گیگابایت‌اند.
+
+```powershell
+docker.exe compose exec knowledge python -c "from knowledge_store import embedding_model; embedding_model()"
+```
+
+ایمیج پایه به‌صورت پیش‌فرض از GitHub Container Registry دریافت می‌شود. در صورت نیاز می‌توانید رجیستری پایه را با `PYTHON_IMAGE` عوض کنید. نمونه با Docker Hub در PowerShell:
+
+```powershell
+$env:PYTHON_IMAGE = 'python:3.12-slim-bookworm'
+docker.exe compose up -d --build --wait
+```
+
+## تست با دادهٔ نمونه
+
+1. در Swagger، `POST /api/v1/knowledge/create` را با **Try it out** باز کنید. سند [کلینیک مهر](examples/mehr-clinic.json) از قبل در بدنه آماده است. با **Execute** آن را ثبت کنید. پاسخ موفق `201` است. اگر قبلاً با همان شناسه ثبت کرده‌اید، `409` می‌گیرید.
+2. `POST /api/v1/knowledge/query` را با `{"query":"چه پزشکی اکو قلب انجام می‌دهد؟","limit":1}` اجرا کنید. پاسخ نمونه `SHOW_DOCTOR` و «دکتر علی محمدی» است.
+3. `GET /api/v1/knowledge/document` را با `id=business-1001` اجرا کنید تا JSON ذخیره‌شده را ببینید.
+4. برای تمرین ویرایش و حذف، یک کپی از نمونه با `id` و `business_id` برابر `business-test-call` ثبت کنید. در `PUT /api/v1/knowledge/update` کل سند را با همان شناسه و یک توضیح تازه بفرستید. تغییر را با `GET` بررسی کنید. سپس در `DELETE /api/v1/knowledge/delete` فقط `business-test-call` را وارد کنید. `GET` با همین شناسه پس از حذف باید `404` بدهد.
 
 ## قرارداد API پایگاه دانش
 
@@ -81,25 +61,33 @@ Invoke-RestMethod -Method Post -Uri "$root/query" `
 
 ## تنظیمات و ماندگاری
 
-| متغیر محیطی | کاربرد |
+برای تغییر تنظیمات Compose، `.env.example` را در یک فایل به نام `.env` کپی کنید.
+
+| متغیر | کاربرد |
 |---|---|
-| `CLINIC_DB_PATH` | مسیر SQLite برای داشبورد و رزرو. گزینهٔ خط فرمان `--db-path` مسیر اجرای نمونه را تعیین می‌کند. |
-| `CLINIC_CHROMA_PATH` | پوشهٔ ماندگار ChromaDB. پیش‌فرض کنار فایل SQLite با پسوند `.chroma` است. |
-| `CLINIC_CHROMA_COLLECTION` | نام مجموعهٔ ChromaDB. پیش‌فرض `clinic_knowledge` است. |
-| `CLINIC_API_KEY` | کلید دسترسی به API. پس از تنظیم آن، در Swagger گزینهٔ **Authorize** یا در برنامه هدر `X-API-Key` یا `Authorization: Bearer …` را به‌کار ببرید. |
-| `CLINIC_DISABLE_AI_CHAT` | مقدار `1` بخش گفت‌وگوی مدل بیرونی را برای اجرای محلی داشبورد غیرفعال می‌کند. پایگاه دانش با مدل Embedding محلی اجرا می‌شود. |
+| `KNOWLEDGE_PORT` | پورت میزبان؛ پیش‌فرض `8080`. |
+| `CLINIC_API_KEY` | کلید اختیاری API. پس از فعال‌سازی، از **Authorize** در Swagger، هدر `X-API-Key` یا `Authorization: Bearer …` استفاده کنید. |
+| `CLINIC_CHROMA_COLLECTION` | نام مجموعه؛ پیش‌فرض `clinic_knowledge`. |
+| `HF_HUB_OFFLINE` | پس از دریافت کامل مدل، با مقدار `1` مدل از کش خوانده می‌شود. |
+| `PYTHON_IMAGE` | آدرس ایمیج پایه برای ساخت در صورت نیاز. |
 
-در ChromaDB، هر سند با همان شناسه و محتوای کامل JSON حفظ می‌شود. Query ابتدا سندهای نزدیک را از Collection بازیابی می‌کند، سپس موارد درون سند مانند پزشک و خدمت را رتبه‌بندی می‌کند. برای اتصال به مجموعهٔ موجود، فرادادهٔ `embedding_model` مجموعه باید `intfloat/multilingual-e5-base` باشد. داده‌های زمان اجرا و کلیدهای دسترسی را در محیط اجرا نگه دارید.
+Docker volume به نام `knowledge-data` داده‌های ChromaDB و `model-cache` کش Hugging Face را نگه می‌دارد. `docker compose down` کانتینر را متوقف و داده‌ها را حفظ می‌کند. گزینهٔ `-v` این volumeها و داده‌های آن‌ها را حذف می‌کند.
 
-## ساختار پروژه
+برای اجرا بدون Docker با Python 3.12، `python -m pip install -r requirements-knowledge.txt` و سپس `python knowledge_server.py` را اجرا کنید. برای انتخاب جای ذخیرهٔ این حالت، از `CLINIC_CHROMA_PATH` استفاده کنید. مسیر پیش‌فرض `knowledge.chroma` است.
 
-| فایل یا پوشه | نقش |
+## تست مشترک از شبکهٔ دیگر
+
+- اگر هر نفر روی سیستم خودش تست می‌کند، همین سورس را روی هر دو سیستم اجرا کنید. هر نفر Swagger محلی و دیتابیس خودش را دارد.
+- برای تست روی **یک دیتابیس مشترک**، Swagger را روی یک میزبان اجرا کنید و از ابزار دسترسی خصوصی تیم یا سرور آزمایشی HTTPS استفاده کنید. Compose پورت را روی `127.0.0.1` منتشر می‌کند. برای نمونه اگر هر دو به یک شبکهٔ Tailscale دسترسی دارید، روی میزبان `tailscale serve 8080` را بزنید و لینک HTTPS خروجی را همراه `/docs/knowledge` در اختیار همکار قرار دهید. هنگام دسترسی از راه دور `CLINIC_API_KEY` را تنظیم کنید و از دادهٔ نمونه برای دمو استفاده کنید.
+- برای تماس فوری، یک نفر Swagger محلی را اجرا کند و صفحه‌اش را به اشتراک بگذارد. نفر دوم می‌تواند سؤال و ورودی تست را در لحظه پیشنهاد بدهد.
+
+## فایل‌های سرویس
+
+| فایل | نقش |
 |---|---|
-| [`web_dashboard.py`](web_dashboard.py) | سرور HTTP، داشبورد و مسیرهای API |
-| [`knowledge_store.py`](knowledge_store.py) | ذخیرهٔ JSON، تولید بردار و جست‌وجوی اسناد در ChromaDB |
-| [`knowledge_query.py`](knowledge_query.py) | رتبه‌بندی موجودیت‌ها و تعیین Action پیشنهادی |
-| [`clinic_db.py`](clinic_db.py) | اطلاعات و منطق رزرو در SQLite |
-| [`dashboard/swagger/`](dashboard/swagger/) | Swagger UI و مشخصات OpenAPI |
-| [`examples/mehr-clinic.json`](examples/mehr-clinic.json) | سند نمونه برای ثبت و آزمایش |
-
-برای اجرای نسخه‌های صوتی و راه‌اندازی گسترده‌تر، [راهنمای Gemini](README_GEMINI.md)، [راهنمای تماس صوتی محلی](README_LOCAL.md) و [راهنمای فارسی پروژه](README_FA.md) را ببینید.
+| `knowledge_server.py` | ورودی HTTP مستقل و Swagger UI |
+| `knowledge_store.py` | ذخیرهٔ سند، تولید بردار و بازیابی از ChromaDB |
+| `knowledge_query.py` و `knowledge_text.py` | رتبه‌بندی نتایج، عادی‌سازی متن و انتخاب Action |
+| `dashboard/swagger/` | رابط Swagger و مشخصات API |
+| `examples/mehr-clinic.json` | دادهٔ نمونه برای ثبت و آزمایش |
+| `Dockerfile` و `compose.yaml` | ساخت و اجرای سرویس همراه با فضای ماندگار داده و مدل |

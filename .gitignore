@@ -1,7 +1,6 @@
 .env
 .env.*
 !.env.example
-!.env.gemini.example
 *.key
 *.pem
 *.pfx
@@ -22,11 +21,6 @@ __pycache__/
 *.sqlite3
 *.sqlite3-*
 *.chroma/
-clinic_data/
-.tts_cache/
-models/*
-!models/silero_vad.onnx
-!models/LICENSE.silero-vad
 
 .swagger-preview/
 *.log
