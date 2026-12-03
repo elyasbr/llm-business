@@ -5,7 +5,7 @@ services:
     build:
       context: .
       args:
-        PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.12-slim-bookworm}
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-ghcr.io/astral-sh/uv:python3.12-bookworm-slim}
     init: true
     ports:
       - "127.0.0.1:${KNOWLEDGE_PORT:-8080}:8080"

@@ -19,10 +19,10 @@ docker.exe compose ps
 docker.exe compose exec knowledge python -c "from knowledge_store import embedding_model; embedding_model()"
 ```
 
-اگر Docker Hub روی شبکهٔ شما در دسترس نبود، می‌توانید ایمیج پایه را از طریق `.env` عوض کنید. نمونه برای رجیستری GitHub Container Registry در PowerShell:
+ایمیج پایه به‌صورت پیش‌فرض از GitHub Container Registry دریافت می‌شود. در صورت نیاز می‌توانید رجیستری پایه را با `PYTHON_IMAGE` عوض کنید. نمونه با Docker Hub در PowerShell:
 
 ```powershell
-$env:PYTHON_IMAGE = 'ghcr.io/astral-sh/uv:python3.12-bookworm-slim'
+$env:PYTHON_IMAGE = 'python:3.12-slim-bookworm'
 docker.exe compose up -d --build --wait
 ```
 
