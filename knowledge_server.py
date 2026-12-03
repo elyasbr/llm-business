@@ -148,13 +148,17 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
                     self._send_model_status(model_status)
                     return
                 if path == "/query":
+                    try:
+                        business_id = document_id(body.get("business_id"))
+                    except InvalidDocument as exc:
+                        raise InvalidDocument("برای جست‌وجو، business_id معتبر بفرستید.") from exc
                     text = body.get("query")
                     limit = body.get("limit", DEFAULT_RESULT_LIMIT)
                     if not isinstance(text, str) or len(text.strip()) > MAX_QUERY_LENGTH or not any(ch.isalnum() for ch in text):
                         raise InvalidDocument("فیلد query باید متن معنادار و حداکثر ۱۰۰۰ نویسه باشد.")
                     if type(limit) is not int or not 1 <= limit <= MAX_RESULT_LIMIT:
                         raise InvalidDocument("فیلد limit باید عدد صحیح بین ۱ تا ۱۰ باشد.")
-                    self._send_json(query_knowledge(self.server.store, text.strip(), limit))
+                    self._send_json(query_knowledge(self.server.store, text.strip(), limit, business_id=business_id))
                     return
                 replace = method == "PUT"
                 self.server.store.save(body, replace=replace)

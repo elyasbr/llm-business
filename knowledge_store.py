@@ -10,6 +10,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterator
 
+from knowledge_assets import validate_assets
+
 
 _LOG = logging.getLogger(__name__)
 
@@ -47,6 +49,13 @@ def document_id(value: Any) -> str:
     if any(ord(char) < 32 or 0xD800 <= ord(char) <= 0xDFFF for char in value):
         raise InvalidDocument("شناسهٔ سند نویسهٔ نامعتبر دارد.")
     return value
+
+
+def business_scope(document: dict[str, Any]) -> str:
+    try:
+        return document_id(document.get("business_id", document.get("id")))
+    except InvalidDocument as exc:
+        raise InvalidDocument("فیلد business_id باید یک شناسهٔ معتبر باشد.") from exc
 
 
 def serialize_document(document: dict[str, Any]) -> str:
@@ -175,6 +184,7 @@ class KnowledgeStore:
                 collection.modify(metadata={**metadata, "embedding_model": EMBEDDING_MODEL})
             elif model_name != EMBEDDING_MODEL:
                 raise RuntimeError(f"Collection {self.collection_name!r} uses a different embedding model.")
+            self._backfill_business_scope(collection)
             self._collection = collection
         return self._collection
 
@@ -185,18 +195,56 @@ class KnowledgeStore:
                 raise DocumentNotFound(identifier)
             return json.loads(found["documents"][0])
 
-    def nearest_documents(self, text: str, limit: int) -> tuple[list[float], list[str]]:
+    def _backfill_business_scope(self, collection) -> None:
+        # Legacy imports stored only the document and its vector. Include old records in scoped queries.
+        for offset in range(0, collection.count(), 200):
+            batch = collection.get(limit=200, offset=offset, include=["documents", "metadatas"])
+            ids, metadata = [], []
+            for identifier, serialized, existing in zip(batch["ids"], batch["documents"], batch["metadatas"], strict=True):
+                try:
+                    document = json.loads(serialized) if serialized else None
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(document, dict):
+                    continue
+                try:
+                    scope = business_scope(document)
+                except InvalidDocument:
+                    continue
+                existing = existing or {}
+                if existing.get("business_id") != scope:
+                    ids.append(identifier)
+                    metadata.append({**existing, "business_id": scope})
+            if ids:
+                collection.update(ids=ids, metadatas=metadata)
+
+    def nearest_documents(self, text: str, limit: int, *, business_id: str) -> tuple[list[float], list[str]]:
         with self._lock:
             collection = self._open_collection()
             count = collection.count()
             if count == 0:
                 return [], []
             vector = embed_text(text, prefix="query")
-            found = collection.query(query_embeddings=[vector], n_results=min(limit, count), include=["documents"])
-            return vector, found["documents"][0]
+            found = collection.query(
+                query_embeddings=[vector], n_results=min(limit, count), where={"business_id": business_id}, include=["documents"],
+            )
+            documents = []
+            for serialized in found["documents"][0]:
+                try:
+                    document = json.loads(serialized) if serialized else None
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(document, dict) and document.get("business_id", document.get("id")) == business_id:
+                    documents.append(serialized)
+            return vector, documents
 
     def save(self, document: dict[str, Any], *, replace: bool) -> None:
         identifier = document_id(document.get("id"))
+        scope = business_scope(document)
+        try:
+            validate_assets(document)
+        except ValueError as exc:
+            raise InvalidDocument(str(exc)) from exc
         serialized = serialize_document(document)
         with self._lock:
             collection = self._open_collection()
@@ -207,7 +255,7 @@ class KnowledgeStore:
                 raise DocumentExists(identifier)
             vector = embed_text("\n".join(_text_values(document)))
             write = collection.update if replace else collection.add
-            write(ids=[identifier], documents=[serialized], embeddings=[vector])
+            write(ids=[identifier], documents=[serialized], embeddings=[vector], metadatas=[{"business_id": scope}])
 
     def delete(self, identifier: str) -> None:
         with self._lock:

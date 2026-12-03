@@ -16,6 +16,11 @@ DEFAULT_RESULT_LIMIT = 3
 MAX_RESULT_LIMIT = 10
 MAX_QUERY_LENGTH = 1000
 MIN_SIMILARITY = 0.80
+_PRICE_QUERY = re.compile(r"\b(?:قیمت|هزینه|تعرفه|نرخ|چقدر\w*|price|cost|fees?)\b")
+_PRICE_STOPWORDS = {
+    "قیمت", "هزینه", "تعرفه", "نرخ", "چقدر", "چقدره", "چند", "است", "چیست", "برای",
+    "دکتر", "پزشک", "خانم", "آقای", "و", "با", "در", "چنده", "price", "cost", "fee", "fees", "of", "the",
+}
 
 _ACTIONS = {
     "business": "SHOW_BUSINESS",
@@ -49,12 +54,22 @@ class _Entity:
     data: dict[str, Any]
     keywords: tuple[str, ...]
     passage: str
+    asset: dict[str, Any] | None = None
 
-    def result(self, similarity: float) -> dict[str, Any]:
-        return {
+    def result(self, similarity: float, provider: _Entity | None = None) -> dict[str, Any]:
+        result = {
             "type": self.kind, "id": self.identifier, "name": self.name, "document_id": self.document_id,
             "business": self.business, "data": self.data, "score": round(similarity, 4),
         }
+        if self.asset is not None:
+            result["asset"] = self.asset
+        if provider is not None:
+            provider_asset = next(item for item in provider.asset["services"] if item["service_id"] == self.identifier)
+            result["asset"] = {
+                **(self.asset or {}), "price": provider_asset["price"] or (self.asset or {}).get("price", []),
+                "doctor_id": provider.identifier, "doctor_name": provider.name,
+            }
+        return result
 
 
 def _normalize(value: str) -> str:
@@ -86,6 +101,7 @@ def _kind(document: dict[str, Any]) -> str:
 def _entity(
     kind: str, record: dict[str, Any], document_id: str, business: dict[str, Any] | None,
     related_keywords: tuple[str, ...] = (),
+    asset: dict[str, Any] | None = None,
 ) -> _Entity:
     identifier = str(record.get("id") or record.get("name") or document_id)
     name = str(record.get("name") or record.get(f"{kind}_name") or record.get("specialty") or identifier)
@@ -98,7 +114,29 @@ def _entity(
         *_strings((business or {}).get("name")), *address,
     )
     passage = "، ".join(dict.fromkeys((f"{_LABELS[kind]} {name}", *details)))
-    return _Entity(kind, identifier, name, document_id, business, record, keywords, passage)
+    return _Entity(kind, identifier, name, document_id, business, record, keywords, passage, asset)
+
+
+def _organization_records(identifiers: Any, registry: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    return [registry.get(identifier, {"id": identifier}) for identifier in _strings(identifiers)]
+
+
+def _doctor_asset(
+    person: dict[str, Any], services: dict[str, dict[str, Any]], registry: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    overrides = {item["service_id"]: _records(item.get("price")) for item in _records(person.get("service_prices"))
+                 if isinstance(item.get("service_id"), str)}
+    linked_services = []
+    for identifier in _strings(person.get("services")):
+        service = services.get(identifier, {})
+        linked_services.append({
+            "service_id": identifier, "name": service.get("name"),
+            "price": overrides.get(identifier, _records(service.get("price"))),
+        })
+    return {
+        "services": linked_services,
+        "supported_organizations": _organization_records(person.get("supported_organizations"), registry),
+    }
 
 
 @lru_cache(maxsize=64)
@@ -106,19 +144,29 @@ def _index_document(serialized: str) -> tuple[list[_Entity], list[list[float]]]:
     document = json.loads(serialized)
     document_id = document["id"]
     kind = _kind(document)
-    business = None
-    if kind == "business" or document.get("business_id"):
-        name = document.get("business_name") or (document.get("name") if kind == "business" else None)
-        business = {"id": str(document.get("business_id") or document_id), "name": str(name) if name else None}
-        if isinstance(document.get("location"), dict):
-            business["location"] = document["location"]
+    name = document.get("business_name") or (document.get("name") if kind == "business" else None)
+    business = {"id": str(document.get("business_id") or document_id), "name": str(name) if name else None}
+    if isinstance(document.get("location"), dict):
+        business["location"] = document["location"]
 
-    entities = [_entity(kind, document, document_id, business)]
     services = _records(document.get("services"))
     staff = _records(document.get("staff"))
     services_by_id = {service["id"]: service for service in services if isinstance(service.get("id"), str)}
+    registry = {org["id"]: org for org in _records(document.get("contract_parties")) if isinstance(org.get("id"), str)}
+    root_asset = None
+    if kind == "business":
+        root_asset = {"contract_parties": list(registry.values())}
+    elif kind == "doctor":
+        root_asset = _doctor_asset(document, services_by_id, registry)
+    elif kind == "service":
+        root_asset = {"price": _records(document.get("price")), "contract_parties": list(registry.values())}
+    entities = [_entity(kind, document, document_id, business, asset=root_asset)]
     for service in services:
-        entities.append(_entity("service", service, document_id, business))
+        asset = {
+            "price": _records(service.get("price")),
+            "contract_parties": _organization_records(service.get("contract_parties"), registry),
+        }
+        entities.append(_entity("service", service, document_id, business, asset=asset))
     for person in staff:
         if str(person.get("role", "doctor")).lower() not in _ENTITY_ALIASES["doctor"]:
             continue
@@ -127,7 +175,7 @@ def _index_document(serialized: str) -> tuple[list[_Entity], list[list[float]]]:
             for service_id in _strings(person.get("services")) if service_id in services_by_id
             for item in (*_strings(services_by_id[service_id].get("name")), *_strings(services_by_id[service_id].get("keywords")))
         )
-        entities.append(_entity("doctor", person, document_id, business, linked))
+        entities.append(_entity("doctor", person, document_id, business, linked, _doctor_asset(person, services_by_id, registry)))
 
     specialties: dict[str, dict[str, Any]] = {}
     for entity in entities:
@@ -139,32 +187,64 @@ def _index_document(serialized: str) -> tuple[list[_Entity], list[list[float]]]:
     return entities, embed_passages([entity.passage for entity in entities])
 
 
-def query_knowledge(store: KnowledgeStore, text: str, limit: int) -> dict[str, Any]:
+def _doctor_surnames(entity: _Entity) -> tuple[str, ...]:
+    explicit = _strings(entity.data.get("last_name"))
+    words = _normalize(entity.name).split()
+    return explicit or ((words[-1],) if len(words) > 1 else ())
+
+
+def _names_match(normalized: str, entity: _Entity, *, by_surname: bool = False) -> bool:
+    names = (entity.name, entity.identifier)
+    if by_surname and entity.kind == "doctor":
+        names += _doctor_surnames(entity)
+    return any(contains_phrase(normalized, term) for name in names if (term := _normalize(name)))
+
+
+def query_knowledge(store: KnowledgeStore, text: str, limit: int, *, business_id: str) -> dict[str, Any]:
     normalized = _normalize(text)
-    preferred = next((kind for kind, pattern in _INTENTS if re.search(pattern, normalized)), None)
-    vector, documents = store.nearest_documents(text, max(10, limit * 2))
+    pricing = bool(_PRICE_QUERY.search(normalized))
+    preferred = "service" if pricing else next((kind for kind, pattern in _INTENTS if re.search(pattern, normalized)), None)
+    vector, documents = store.nearest_documents(text, max(10, limit * 2), business_id=business_id)
+    indexed = [_index_document(document) for document in documents]
+    doctors = [entity for entities, _ in indexed for entity in entities if entity.kind == "doctor"]
+    if preferred is None and any(normalized == _normalize(surname) for doctor in doctors for surname in _doctor_surnames(doctor)):
+        preferred = "doctor"
+
+    named_providers = [doctor for doctor in doctors if pricing and _names_match(normalized, doctor, by_surname=True)]
+    price_terms = set(normalized.split()) - _PRICE_STOPWORDS if pricing else set()
+    for provider in named_providers:
+        price_terms.difference_update(_normalize(provider.name).split())
     ranked = []
-    for document in documents:
-        entities, embeddings = _index_document(document)
+    for entities, embeddings in indexed:
         for entity, embedding in zip(entities, embeddings, strict=True):
             if preferred and entity.kind != preferred:
                 continue
-            similarity = sum(left * right for left, right in zip(vector, embedding, strict=True))
-            names = (entity.name, entity.identifier)
-            exact_name = any(contains_phrase(normalized, term) for name in names if (term := _normalize(name)))
-            exact_keyword = any(contains_phrase(normalized, term) for keyword in entity.keywords if (term := _normalize(keyword)))
-            if similarity < MIN_SIMILARITY and not (exact_name or exact_keyword):
+            providers = [doctor for doctor in named_providers
+                         if any(service["service_id"] == entity.identifier for service in doctor.asset["services"])]
+            if named_providers and not providers:
                 continue
-            ranked.append((similarity + (0.10 if exact_name else 0.04 if exact_keyword else 0), similarity, exact_name or exact_keyword, entity))
+            similarity = sum(left * right for left, right in zip(vector, embedding, strict=True))
+            exact_name = _names_match(normalized, entity, by_surname=preferred == "doctor")
+            exact_keyword = any(contains_phrase(normalized, term) for keyword in entity.keywords if (term := _normalize(keyword)))
+            covered = price_terms & set(_normalize(entity.name).split())
+            keyword_coverage = price_terms & set(_normalize(" ".join(entity.keywords)).split())
+            if providers and price_terms and not (exact_name or exact_keyword or covered or keyword_coverage):
+                continue
+            exact = exact_name or exact_keyword or bool(covered or keyword_coverage) or bool(providers and not price_terms)
+            if similarity < MIN_SIMILARITY and not exact:
+                continue
+            lexical = 0.20 if exact_name else 0.06 if exact_keyword else 0.0
+            score = similarity + lexical + 0.08 * min(len(covered), 3) + 0.025 * min(len(keyword_coverage - covered), 2)
+            ranked.extend((score, similarity, exact, entity, provider) for provider in providers or [None])
 
     if not ranked:
         return {"action": "NO_MATCH", "results": []}
 
     ranked.sort(key=lambda hit: hit[0], reverse=True)
-    top_rank, _, best_exact, best = ranked[0]
+    top_rank, _, best_exact, best, _ = ranked[0]
     matches = [
-        entity.result(similarity)
-        for rank, similarity, exact, entity in ranked
+        entity.result(similarity, provider)
+        for rank, similarity, exact, entity, provider in ranked
         if entity.kind == best.kind and rank >= top_rank - 0.06 and (not best_exact or exact)
     ]
     return {"action": _ACTIONS[best.kind], "results": matches[:limit]}

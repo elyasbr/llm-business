@@ -4,6 +4,7 @@
 !knowledge_server.py
 !knowledge_query.py
 !knowledge_store.py
+!knowledge_assets.py
 !knowledge_text.py
 !dashboard/
 !dashboard/swagger/
