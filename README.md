@@ -7,23 +7,34 @@
 روی ویندوز، Docker Desktop را باز کنید و مطمئن شوید Linux containers فعال است. این دستورها را در پوشهٔ همین نسخه اجرا کنید.
 
 ```powershell
-docker.exe compose up -d --build --wait
+docker.exe compose up -d --build
 docker.exe compose ps
 ```
 
-[Swagger](http://127.0.0.1:8080/docs/knowledge) و [مشخصات OpenAPI](http://127.0.0.1:8080/api/v1/knowledge/openapi.json) روی سیستم اجراکننده در دسترس‌اند. برای دیدن گزارش اجرا می‌توانید `docker.exe compose logs -f knowledge` را بزنید. در لینوکس و macOS از `docker` استفاده کنید.
+[Swagger](http://127.0.0.1:8080/docs/knowledge) و [مشخصات OpenAPI](http://127.0.0.1:8080/api/v1/knowledge/openapi.json) روی سیستم اجراکننده در دسترس‌اند. در لینوکس و macOS از `docker` استفاده کنید.
 
-ساخت اول اتصال به رجیستری ایمیج و دریافت وابستگی‌های پایتون را لازم دارد. برای آماده‌کردن مدل پیش از دمو، این دستور را اجرا کنید. مدل `intfloat/multilingual-e5-base` در اجرای نخست از Hugging Face دریافت و در Docker volume ذخیره می‌شود. وزن‌ها حدود یک گیگابایت‌اند.
+ساخت اول اتصال به رجیستری ایمیج و دریافت وابستگی‌های پایتون را لازم دارد. پس از شروع کانتینر، سرویس مدل `intfloat/multilingual-e5-base` را در پس‌زمینه آماده می‌کند. وزن‌ها حدود ۱٫۱ گیگابایت‌اند و فقط برای کش خالی دانلود می‌شوند.
 
 ```powershell
-docker.exe compose exec knowledge python -c "from knowledge_store import embedding_model; embedding_model()"
+docker.exe compose logs -f knowledge
+```
+
+وقتی خط `Embedding model ready` را دیدید و [مسیر `/readyz`](http://127.0.0.1:8080/readyz) مقدار `READY` را برگرداند، تست **Create** و **Query** را شروع کنید. هنگام آماده‌سازی این درخواست‌ها `503` با وضعیت `MODEL_LOADING` می‌دهند. `MODEL_UNAVAILABLE` یعنی آماده‌سازی شکست خورده و جزئیات در گزارش Docker است.
+
+### استفاده از فایل‌های آمادهٔ مدل
+
+اگر دانلود روی شبکهٔ Docker کامل نمی‌شود، فایل‌های [مدل E5](https://huggingface.co/intfloat/multilingual-e5-base/tree/d128750597153bb5987e10b1c3493a34e5a4502a) را در پوشهٔ `embedding-model` کنار `compose.yaml` بگذارید. فایل‌های `model.safetensors`، `config.json`، `tokenizer.json`، `tokenizer_config.json`، `special_tokens_map.json` و `sentencepiece.bpe.model` باید مستقیماً داخل این پوشه باشند. سپس با فایل تکمیلی Compose اجرا کنید تا کانتینر مدل را از پوشهٔ محلی بخواند.
+
+```powershell
+docker.exe compose -f compose.yaml -f compose.model.yaml up -d --build
+docker.exe compose -f compose.yaml -f compose.model.yaml logs -f knowledge
 ```
 
 ایمیج پایه به‌صورت پیش‌فرض از GitHub Container Registry دریافت می‌شود. در صورت نیاز می‌توانید رجیستری پایه را با `PYTHON_IMAGE` عوض کنید. نمونه با Docker Hub در PowerShell:
 
 ```powershell
 $env:PYTHON_IMAGE = 'python:3.12-slim-bookworm'
-docker.exe compose up -d --build --wait
+docker.exe compose up -d --build
 ```
 
 ### خطای دریافت PyTorch
@@ -34,7 +45,7 @@ docker.exe compose up -d --build --wait
 
 ```powershell
 $env:TORCH_INDEX_URL = 'https://download.pytorch.org/whl/cpu'
-docker.exe compose up -d --build --wait
+docker.exe compose up -d --build
 ```
 
 پیام `ReadTimeoutError` پیش از `No matching distribution found` معمولاً یعنی pip نتوانسته فهرست بسته‌ها را دریافت کند. تنظیم پروکسی Docker Desktop و دسترسی شبکهٔ آن به شاخص انتخاب‌شده را بررسی کنید.
@@ -43,7 +54,7 @@ docker.exe compose up -d --build --wait
 
 ```powershell
 $env:TORCH_WHEEL = 'torch-2.15.0+cpu-cp312-cp312-manylinux_2_28_x86_64.whl'
-docker.exe compose up -d --build --wait
+docker.exe compose up -d --build
 ```
 
 ## تست با دادهٔ نمونه
@@ -89,6 +100,7 @@ docker.exe compose up -d --build --wait
 | `CLINIC_API_KEY` | کلید اختیاری API. پس از فعال‌سازی، از **Authorize** در Swagger، هدر `X-API-Key` یا `Authorization: Bearer …` استفاده کنید. |
 | `CLINIC_CHROMA_COLLECTION` | نام مجموعه؛ پیش‌فرض `clinic_knowledge`. |
 | `HF_HUB_OFFLINE` | پس از دریافت کامل مدل، با مقدار `1` مدل از کش خوانده می‌شود. |
+| `HF_HUB_DOWNLOAD_TIMEOUT` | مهلت خواندن پاسخ دانلود مدل، پیش‌فرض ۶۰ ثانیه. |
 | `PYTHON_IMAGE` | آدرس ایمیج پایه برای ساخت در صورت نیاز. |
 | `TORCH_INDEX_URL` | آدرس شاخص بسته‌های CPU پای‌تورچ. |
 

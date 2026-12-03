@@ -31,3 +31,5 @@ __pycache__/
 *.mp4
 
 wheelhouse/*.whl
+
+embedding-model/

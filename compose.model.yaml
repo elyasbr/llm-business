@@ -1,0 +1,7 @@
+services:
+  knowledge:
+    environment:
+      CLINIC_MODEL_DIR: /opt/embedding-model
+      HF_HUB_OFFLINE: "1"
+    volumes:
+      - ./embedding-model:/opt/embedding-model:ro
