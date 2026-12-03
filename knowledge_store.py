@@ -14,6 +14,16 @@ from typing import Any, Iterator
 _LOG = logging.getLogger(__name__)
 
 EMBEDDING_MODEL = "intfloat/multilingual-e5-base"
+_MODEL_REVISION = "d128750597153bb5987e10b1c3493a34e5a4502a"
+_MOUNTED_MODEL = Path("/opt/embedding-model")
+_MODEL_FILES = (
+    "config.json",
+    "tokenizer_config.json",
+    "special_tokens_map.json",
+    "tokenizer.json",
+    "sentencepiece.bpe.model",
+    "model.safetensors",
+)
 DEFAULT_COLLECTION = "clinic_knowledge"
 MAX_DOCUMENT_BYTES = 64 * 1024
 MODEL_MAX_TOKENS = 512
@@ -63,30 +73,49 @@ def _text_values(value: Any) -> Iterator[str]:
         yield str(value)
 
 
+def _missing_model_files(path: Path) -> list[str]:
+    return [name for name in _MODEL_FILES if not (path / name).is_file() or (path / name).stat().st_size == 0]
+
+
+def _cached_model_path() -> Path:
+    from huggingface_hub import constants, snapshot_download
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    try:
+        cached = Path(snapshot_download(EMBEDDING_MODEL, revision=_MODEL_REVISION, local_files_only=True))
+    except LocalEntryNotFoundError:
+        absent = list(_MODEL_FILES)
+    else:
+        absent = _missing_model_files(cached)
+        if not absent:
+            return cached
+
+    if constants.HF_HUB_OFFLINE:
+        raise FileNotFoundError(f"Incomplete offline cache for {EMBEDDING_MODEL}. Missing: {', '.join(absent)}")
+    _LOG.info("Downloading missing files for %s: %s", EMBEDDING_MODEL, ", ".join(absent))
+    return Path(snapshot_download(EMBEDDING_MODEL, revision=_MODEL_REVISION, allow_patterns=list(_MODEL_FILES)))
+
+
 @lru_cache(maxsize=1)
 def embedding_model():
     os.environ.setdefault("USE_TF", "0")
-    from transformers import AutoModel, AutoTokenizer
-
     local_dir = os.environ.get("CLINIC_MODEL_DIR", "").strip()
     if local_dir:
         model_path = Path(local_dir)
-        if not model_path.is_dir():
-            raise FileNotFoundError(f"Embedding model directory does not exist: {model_path}")
-        _LOG.info("Loading embedding model from %s", model_path)
-        tokenizer = AutoTokenizer.from_pretrained(model_path, local_files_only=True)
-        model = AutoModel.from_pretrained(model_path, local_files_only=True, use_safetensors=True)
-        return tokenizer, model.eval()
+    elif any((_MOUNTED_MODEL / name).is_file() for name in _MODEL_FILES):
+        model_path = _MOUNTED_MODEL
+    else:
+        model_path = _cached_model_path()
 
-    try:
-        tokenizer = AutoTokenizer.from_pretrained(EMBEDDING_MODEL, local_files_only=True)
-        model = AutoModel.from_pretrained(EMBEDDING_MODEL, local_files_only=True, use_safetensors=True)
-    except OSError:
-        if os.environ.get("HF_HUB_OFFLINE", "").upper() in {"1", "ON", "YES", "TRUE"}:
-            raise
-        _LOG.info("Downloading %s from Hugging Face, including about 1.1 GB of model weights", EMBEDDING_MODEL)
-        tokenizer = AutoTokenizer.from_pretrained(EMBEDDING_MODEL)
-        model = AutoModel.from_pretrained(EMBEDDING_MODEL, use_safetensors=True)
+    absent = _missing_model_files(model_path)
+    if absent:
+        raise FileNotFoundError(f"Incomplete embedding model at {model_path}. Missing: {', '.join(absent)}")
+
+    from transformers import AutoModel, AutoTokenizer
+
+    _LOG.info("Loading embedding model from %s", model_path)
+    tokenizer = AutoTokenizer.from_pretrained(model_path, local_files_only=True)
+    model = AutoModel.from_pretrained(model_path, local_files_only=True, use_safetensors=True)
     return tokenizer, model.eval()
 
 
