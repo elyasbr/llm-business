@@ -7,6 +7,7 @@ import hmac
 import json
 import logging
 import os
+from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -15,7 +16,15 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 
-from knowledge_query import DEFAULT_RESULT_LIMIT, MAX_QUERY_LENGTH, MAX_RESULT_LIMIT, query_knowledge
+from knowledge_query import (
+    DEFAULT_RESULT_LIMIT,
+    MAX_QUERY_LENGTH,
+    MAX_RESULT_LIMIT,
+    doctor_directory,
+    is_doctor_name_query,
+    knowledge_message,
+    query_knowledge,
+)
 from knowledge_store import (
     DEFAULT_COLLECTION,
     MAX_DOCUMENT_BYTES,
@@ -80,12 +89,16 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
             return
         self._send_json({"status": status, "message": _MODEL_MESSAGES[status]}, HTTPStatus.SERVICE_UNAVAILABLE)
 
-    def _send_json(self, payload: dict[str, Any], status: int = HTTPStatus.OK) -> None:
+    def _send_json(
+        self, payload: dict[str, Any], status: int = HTTPStatus.OK, *, headers: dict[str, str] | None = None,
+    ) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
         self._send_cors_headers()
         self.end_headers()
         self.wfile.write(body)
@@ -220,23 +233,30 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
         limit = body.get("limit", DEFAULT_RESULT_LIMIT)
         if type(limit) is not int or not 1 <= limit <= MAX_RESULT_LIMIT:
             raise InvalidDocument("فیلد limit باید عدد صحیح بین ۱ تا ۱۰ باشد.")
-        self._send_json(query_knowledge(self.server.store, text, limit, business_id=business_id))
+        result = query_knowledge(self.server.store, text, max(limit, 2), business_id=business_id)
+        hits = result["results"]
+        direct_doctors = [hit for hit in hits if result["action"] == "SHOW_DOCTOR" and is_doctor_name_query(text, hit)]
+        if len(direct_doctors) > 1:
+            self._send_reservation(HTTPStatus.OK, "چند پزشک با این نام پیدا شدند. نام کامل پزشک یا کلینیک را بفرمایید.")
+            return
+
+        session_id = None
+        if direct_doctors:
+            doctor = direct_doctors[0]
+            session_id = self.server.reservation.start_for_doctor(doctor["business"]["id"], doctor["id"], doctor["name"])
+        self._send_reservation(HTTPStatus.OK, knowledge_message(hits[:limit]), session_id)
 
     def _send_reservation(self, status: HTTPStatus, message: str | dict[str, Any], session_id: str | None = None) -> None:
-        attachment = isinstance(message, dict)
-        content = json.dumps(message, ensure_ascii=False) if attachment else message
-        body = content.encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8" if attachment else "text/plain; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        if session_id:
-            self.send_header("X-Reservation-Session", session_id)
-        if attachment:
-            self.send_header("Content-Disposition", 'attachment; filename="reservation.json"')
-        self._send_cors_headers()
-        self.end_headers()
-        self.wfile.write(body)
+        headers = {"X-Reservation-Session": session_id} if session_id else {}
+        if isinstance(message, str):
+            self._send_json({"action": "TEXT", "message": message}, status, headers=headers)
+            return
+        headers["Content-Disposition"] = 'attachment; filename="reservation.json"'
+        self._send_json({
+            "action": "BOOK_APPOINTMENT",
+            "message": "درخواست رزرو برای ثبت آماده شد.",
+            "json": message,
+        }, status, headers=headers)
 
     def _handle_reservation(self) -> None:
         if self.command != "POST":
@@ -331,6 +351,7 @@ def main() -> None:
     reservation = ReservationFlow(
         Path(os.environ.get("CLINIC_RESERVATION_DB") or "reservations.sqlite3"),
         Path(schedule) if schedule else None,
+        partial(doctor_directory, store),
     )
     with KnowledgeServer((args.host, args.port), store, os.environ.get("CLINIC_API_KEY", "").strip(), reservation) as server:
         _LOG.info("Knowledge Swagger listening at http://%s:%s/docs/knowledge", *server.server_address)

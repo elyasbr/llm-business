@@ -8,6 +8,14 @@
     "available": false
   },
   {
+    "slot_id": "mehr-ahmadi-demo-1000",
+    "business_id": "business-1001",
+    "doctor_id": "person-502",
+    "doctor_name": "دکتر سارا احمدی",
+    "start_at": "2030-01-02T10:00:00+03:30",
+    "available": true
+  },
+  {
     "slot_id": "mehr-demo-1030",
     "business_id": "business-1001",
     "doctor_id": "person-501",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
@@ -204,7 +205,7 @@ def _facility_documents(store: KnowledgeStore, family: str, key: str, business_i
 
 
 @lru_cache(maxsize=64)
-def _index_document(serialized: str) -> tuple[list[_Entity], list[list[float]]]:
+def _document_entities(serialized: str) -> list[_Entity]:
     document = json.loads(serialized)
     document_id = document["id"]
     kind = _kind(document)
@@ -250,6 +251,12 @@ def _index_document(serialized: str) -> tuple[list[_Entity], list[list[float]]]:
                 group = specialties.setdefault(_normalize(name), {"id": name, "name": name, "service_ids": [], "doctor_ids": []})
                 group[f"{entity.kind}_ids"].append(entity.identifier)
     entities.extend(_entity("specialty", record, document_id, business) for record in specialties.values())
+    return entities
+
+
+@lru_cache(maxsize=64)
+def _index_document(serialized: str) -> tuple[list[_Entity], list[list[float]]]:
+    entities = _document_entities(serialized)
     return entities, embed_passages([entity.passage for entity in entities])
 
 
@@ -268,6 +275,74 @@ def _names_match(normalized: str, entity: _Entity, *, by_surname: bool = False) 
     return any(contains_phrase(normalized, term) for name in names if (term := _normalize(name)))
 
 
+def _doctor_lookup_term(text: str) -> str:
+    term = _normalize(text)
+    term = re.sub(r"^(?:(?:آقای|خانم|دکتر|پزشک|doctor|dr)\s+)+", "", term)
+    return re.sub(r"\s+(?:کیست|کیه|کجاست)$", "", term)
+
+
+def is_doctor_name_query(text: str, hit: dict[str, Any]) -> bool:
+    term = _doctor_lookup_term(text)
+    name = _doctor_lookup_term(hit["name"])
+    explicit = _strings(hit["data"].get("last_name"))
+    surnames = tuple(_normalize(value) for value in explicit) or tuple(name.split()[-1:])
+    return bool(term and term in (name, _normalize(hit["id"]), *surnames))
+
+
+def _doctors_in_scope(store: KnowledgeStore, scope: str | None) -> Iterator[_Entity]:
+    for document in store.documents_for_lookup(scope):
+        yield from (entity for entity in _document_entities(document) if entity.kind == "doctor")
+
+
+def doctor_directory(store: KnowledgeStore, scope: str | None) -> dict[tuple[str, str], str]:
+    return {(entity.business["id"], entity.identifier): entity.name for entity in _doctors_in_scope(store, scope)}
+
+
+def _exact_doctor_results(store: KnowledgeStore, text: str, scopes: tuple[str, ...] | None) -> list[dict[str, Any]]:
+    term = _doctor_lookup_term(text)
+    if not term or len(term.split()) > 5:
+        return []
+    matches = {}
+    for scope in scopes or (None,):
+        for entity in _doctors_in_scope(store, scope):
+            hit = entity.result(1.0)
+            if is_doctor_name_query(term, hit):
+                matches.setdefault((hit["business"]["id"], hit["id"]), hit)
+    return list(matches.values())
+
+
+def knowledge_message(hits: list[dict[str, Any]]) -> str:
+    lines = []
+    units = {"IRR": "ریال", "USD": "دلار"}
+    digits = str.maketrans("0123456789,.", "۰۱۲۳۴۵۶۷۸۹٬٫")
+    for hit in hits:
+        data, asset = hit["data"], hit.get("asset") or {}
+        label = hit["name"]
+        if hit["type"] == "doctor":
+            specialty = "، ".join(_strings(data.get("specialty")))
+            if specialty:
+                label += f"، تخصص {specialty}"
+        elif hit["type"] == "business":
+            location = hit["business"].get("location", {})
+            address = "، ".join((*_strings(location.get("city")), *_strings(location.get("address"))))
+            if address:
+                label += f"، {address}"
+        elif hit["type"] == "service":
+            if asset.get("doctor_name"):
+                label += f" نزد {asset['doctor_name']}"
+            prices = [f"{item['amount']:,}".translate(digits) + f" {units[item['currency']]}"
+                      for item in _records(asset.get("price"))
+                      if item.get("currency") in units and type(item.get("amount")) in (int, float)]
+            if prices:
+                label += "، " + " - ".join(prices)
+            parties = "، ".join(item["name"] for item in _records(asset.get("contract_parties"))
+                                if isinstance(item.get("name"), str))
+            if parties:
+                label += f". طرف‌های قرارداد {parties}"
+        lines.append(label)
+    return "\n".join(dict.fromkeys(lines)) or "اطلاعات مرتبطی پیدا نشد."
+
+
 def query_knowledge(store: KnowledgeStore, text: str, limit: int, *, business_id: str | None = None) -> dict[str, Any]:
     normalized = _normalize(text)
     facility = _requested_facility(normalized)
@@ -281,6 +356,10 @@ def query_knowledge(store: KnowledgeStore, text: str, limit: int, *, business_id
         if not scopes:
             return {"action": "NO_MATCH", "results": []}
         preferred = preferred or "business"
+    if not pricing and (facility is None or intent_text):
+        doctors = _exact_doctor_results(store, intent_text, scopes)
+        if doctors:
+            return {"action": "SHOW_DOCTOR", "results": doctors[:limit]}
     if facility is not None and preferred == "business":
         if not roots:
             return {"action": "NO_MATCH", "results": []}
