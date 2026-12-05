@@ -228,14 +228,19 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
             )
 
     def _handle_query(self, body: dict[str, Any]) -> None:
-        text = body.get("query")
-        if not isinstance(text, str) or len(text.strip()) > MAX_QUERY_LENGTH or not any(ch.isalnum() for ch in text):
+        structured = "appointment" in body or "confirmed" in body or ("session_id" in body and "patient" in body)
+        text = body.get("query", "" if structured else None)
+        if not isinstance(text, str) or len(text.strip()) > MAX_QUERY_LENGTH or (
+            ("query" in body or not structured) and not any(ch.isalnum() for ch in text)
+        ):
             raise InvalidDocument("فیلد query باید متن معنادار و حداکثر ۱۰۰۰ نویسه باشد.")
         text = text.strip()
         mode = body.get("mode")
         if "mode" in body and mode not in ("knowledge", "reservation"):
             raise InvalidDocument("فیلد mode باید knowledge یا reservation باشد.")
-        if mode == "reservation" or (mode is None and ("session_id" in body or is_reservation_inquiry(text))):
+        if mode == "knowledge" and structured:
+            raise InvalidDocument("برای فرستادن اطلاعات رزرو، mode را reservation بگذارید یا حذفش کنید.")
+        if mode == "reservation" or (mode is None and (structured or "session_id" in body or is_reservation_inquiry(text))):
             self._reply_to_reservation({**body, "message": text})
             return
 
@@ -256,7 +261,7 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
         hits = result["results"]
         direct_doctors = [hit for hit in hits if result["action"] == "SHOW_DOCTOR" and is_doctor_name_query(text, hit)]
         if len(direct_doctors) > 1:
-            self._send_reservation(HTTPStatus.OK, "چند پزشک با این نام پیدا شدند. نام کامل پزشک یا کلینیک را بفرمایید.")
+            self._send_reservation(HTTPStatus.OK, "چند تا پزشک با این اسم داریم. اسم کامل دکتر یا اسم کلینیک رو می‌گید؟")
             return
 
         session_id = None
@@ -273,7 +278,7 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
         headers["Content-Disposition"] = 'attachment; filename="reservation.json"'
         self._send_json({
             "action": "BOOK_APPOINTMENT",
-            "message": "درخواست رزرو برای ثبت آماده شد.",
+            "message": "ممنون، درخواست نوبت‌تون برای ثبت نهایی آماده‌ست.",
             "json": message,
         }, status, headers=headers)
 

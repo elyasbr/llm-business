@@ -87,7 +87,29 @@ docker.exe compose up -d --build
 1. تا پیش از تأیید نهایی، پاسخ JSON فقط `action: TEXT` و `message` دارد. نام کامل، کد ملی ۱۰ رقمی و موبایل بیمار پس از پذیرش نوبت گرفته می‌شوند. «خیر» نیز پاسخ `TEXT` دارد.
 2. «بله» پس از پیام تأیید نهایی، `reservation.json` را با `Content-Disposition: attachment` برمی‌گرداند. پاسخ شامل `action: BOOK_APPOINTMENT`، `message` و `json` است. در `json`، `request_id`، شناسهٔ کسب‌وکار، پزشک و `doctor_id` همین نوبت، تاریخ، ساعت، شناسهٔ نوبت و مشخصات بیمار قرار دارند. ثبت نهایی در سامانهٔ مقصد انجام می‌شود و آن سامانه می‌تواند از `request_id` برای جلوگیری از اجرای تکراری استفاده کند.
 
-مسیر `POST /api/v1/reservation/turn` نیز همین قرارداد را دارد و متن را در `message` می‌گیرد. ورود مستقیم به مکالمه از Query با `"mode":"reservation"` ممکن است. می‌توان `business_id`، `doctor_id`، `date`، `time`، `slot_id` و `patient` با فیلدهای `full_name`، `national_id` و `mobile` را ساختاریافته فرستاد. کد ملی را به‌صورت رشته بفرستید تا صفر آغاز آن حفظ شود.
+### درخواست ساختاریافتهٔ رزرو
+
+در Swagger مسیر `POST /api/v1/reservation/turn` را باز کنید و نمونهٔ **ساختاریافته ۱** را اجرا کنید. همین بدنه در `POST /api/v1/knowledge/query` هم پذیرفته می‌شود.
+
+```json
+{
+  "appointment": {
+    "business_id": "business-1001",
+    "doctor_id": "person-501",
+    "date": "2030-01-02",
+    "time": "10:00"
+  },
+  "patient": {
+    "full_name": "بیمار آزمایشی",
+    "national_id": "0012345679",
+    "mobile": "09123456789"
+  }
+}
+```
+
+پاسخ اول `TEXT` است و وقت واقعی را برای تأیید نشان می‌دهد. در نمونهٔ کلینیک مهر، ساعت ۱۰:۳۰ همان دکتر پیشنهاد می‌شود. در درخواست بعد، `session_id` دریافتی از هدر `X-Reservation-Session` و `"confirmed": true` را بفرستید. `"confirmed": false` پاسخ متنی لغو می‌دهد. نمونه‌های آمادهٔ Swagger در همان تب شناسه را جایگزین می‌کنند.
+
+در مسیر رزرو، ورودی مکالمهٔ آزاد همچنان `message` است. در Query از `query` استفاده کنید. ورودی‌های قبلی مانند `doctor_id`، `time` و `slot_id` در سطح اصلی درخواست هم پذیرفته می‌شوند. کد ملی را به‌صورت رشته بفرستید تا صفر آغاز آن حفظ شود.
 
 برنامهٔ نوبت‌دهی را از سیستم نوبت‌دهی خودتان در قالب `examples/appointment-slots.example.json` فراهم کنید. با `docker compose`، فایل را در `reservation-config/slots.json` قرار دهید و در `.env` کپی پروژه `CLINIC_RESERVATION_SCHEDULE=/opt/reservation-config/slots.json` را تنظیم کنید. زمان‌ها ISO 8601 با اختلاف زمانی‌اند و `available: false` وقت پر را مشخص می‌کند. فایل نمونه برای تمرین است. برای اجرای مستقیم Python، متغیر `CLINIC_RESERVATION_SCHEDULE` را به مسیر فایل خودتان تنظیم کنید. نشست‌ها در SQLite با مهلت ۲۴ ساعته نگهداری می‌شوند و فایل انتشار فقط حاوی کد، مستندات و دادهٔ نمونه است.
 

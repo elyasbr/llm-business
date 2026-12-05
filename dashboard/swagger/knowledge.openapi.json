@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "API پایگاه دانش معنایی کلینیک",
-    "version": "2.3.0",
+    "version": "2.4.0",
     "description": "سند JSON همراه Embedding در **ChromaDB** ذخیره می‌شود. **Knowledge Query** سؤال Exon را می‌گیرد و اطلاعات مرتبط و Action پیشنهادی را برمی‌گرداند. نمونهٔ کلینیک تخصصی مهر برای ثبت و آزمایش آماده است. وضعیت مدل را قبل از ثبت در [/readyz](/readyz) بررسی کنید."
   },
   "servers": [{"url":"/","description":"سرور فعلی"}],
@@ -16,57 +16,45 @@
         ],
         "operationId": "reservationTurn",
         "summary": "ادامهٔ مکالمهٔ نوبت‌دهی",
-        "description": "پاسخ‌های مکالمه action برابر TEXT و فقط فیلد message دارند. در اولین پیام session_id را نفرستید. در ادامه شناسهٔ هدر X-Reservation-Session را در session_id بفرستید. پس از گرفتن نام، کد ملی و موبایل و تأیید نهایی، پاسخ BOOK_APPOINTMENT شامل message و json است.",
+        "description": "مکالمه را با message یا با آبجکت‌های appointment و patient آغاز کنید. بعد از دریافت پیشنهاد، مقدار X-Reservation-Session را در session_id بفرستید. برای تأیید یا رد، confirmed می‌تواند true یا false باشد. خروجی‌های عادی فقط action برابر TEXT و message دارند. تأیید نهایی فایل BOOK_APPOINTMENT را با message و json برمی‌گرداند.",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "session_id": {
-                    "type": "string",
-                    "pattern": "^[a-f0-9]{32}$"
-                  },
-                  "message": {
-                    "type": "string",
-                    "maxLength": 2000
-                  },
-                  "business_id": {
-                    "type": "string"
-                  },
-                  "doctor_id": {
-                    "type": "string"
-                  },
-                  "date": {
-                    "type": "string",
-                    "format": "date"
-                  },
-                  "time": {
-                    "type": "string",
-                    "example": "09:00"
-                  },
-                  "slot_id": {
-                    "type": "string"
-                  },
-                  "patient": {
-                    "type": "object",
-                    "properties": {
-                      "full_name": {
-                        "type": "string"
-                      },
-                      "mobile": {
-                        "type": "string"
-                      },
-                      "national_id": {
-                        "type": "string",
-                        "pattern": "^[0-9]{10}$"
-                      }
-                    }
-                  }
-                }
+                "$ref": "#/components/schemas/ReservationTurnRequest"
               },
               "examples": {
+                "structured_start": {
+                  "summary": "ساختاریافته ۱ | مشخصات نوبت و بیمار",
+                  "value": {
+                    "appointment": {
+                      "business_id": "business-1001",
+                      "doctor_id": "person-501",
+                      "date": "2030-01-02",
+                      "time": "10:00"
+                    },
+                    "patient": {
+                      "full_name": "بیمار آزمایشی",
+                      "national_id": "0012345679",
+                      "mobile": "09123456789"
+                    }
+                  }
+                },
+                "structured_confirm": {
+                  "summary": "ساختاریافته ۲ | تأیید نوبت پیشنهادی",
+                  "value": {
+                    "session_id": "0123456789abcdef0123456789abcdef",
+                    "confirmed": true
+                  }
+                },
+                "structured_decline": {
+                  "summary": "ساختاریافته ۲ | یا رد نوبت پیشنهادی",
+                  "value": {
+                    "session_id": "0123456789abcdef0123456789abcdef",
+                    "confirmed": false
+                  }
+                },
                 "first_turn": {
                   "value": {
                     "business_id": "business-1001",
@@ -116,14 +104,14 @@
                     "summary": "پیام قبل از تأیید",
                     "value": {
                       "action": "TEXT",
-                      "message": "کد ملی ۱۰ رقمی بیمار را بفرمایید."
+                      "message": "ممنون. کد ملی ۱۰ رقمی بیمار رو هم می‌گید؟"
                     }
                   },
                   "confirmed": {
                     "summary": "رزرو پس از تأیید نهایی با دادهٔ آزمایشی",
                     "value": {
                       "action": "BOOK_APPOINTMENT",
-                      "message": "درخواست رزرو برای ثبت آماده شد.",
+                      "message": "ممنون، درخواست نوبت‌تون برای ثبت نهایی آماده‌ست.",
                       "json": {
                         "request_id": "0123456789abcdef0123456789abcdef",
                         "business_id": "business-1001",
@@ -197,7 +185,7 @@
         ],
         "operationId": "queryKnowledge",
         "summary": "Knowledge Query | جست‌وجوی اطلاعات و مکالمهٔ نوبت‌دهی",
-        "description": "مسیر Exon برای جست‌وجو و رزرو. نتیجهٔ عادی action برابر TEXT و فقط message دارد. برای جست‌وجوی دقیق پزشک و پرسیدن وقت او، X-Reservation-Session را در session_id درخواست بعدی بفرستید. نام پزشک و شناسهٔ او در همان مکالمه حفظ می‌شوند. پس از تأیید نهایی، فایل رزرو با action برابر BOOK_APPOINTMENT و فیلدهای message و json برمی‌گردد. در Swagger نمونه‌های ۱ تا ۷ را به‌ترتیب اجرا کنید. شناسهٔ نمونه در همین تب از هدر آخرین پاسخ مکالمه جایگزین می‌شود.",
+        "description": "مسیر Exon برای جست‌وجو و رزرو. نتیجهٔ عادی action برابر TEXT و فقط message دارد. برای جست‌وجوی دقیق پزشک و پرسیدن وقت او، X-Reservation-Session را در session_id درخواست بعدی بفرستید. نام پزشک و شناسهٔ او در همان مکالمه حفظ می‌شوند. پس از تأیید نهایی، فایل رزرو با action برابر BOOK_APPOINTMENT و فیلدهای message و json برمی‌گردد. در Swagger نمونه‌های ۱ تا ۷ را به‌ترتیب اجرا کنید. شناسهٔ نمونه در همین تب از هدر آخرین پاسخ مکالمه جایگزین می‌شود. برای درخواست ساختاریافته، appointment و patient یا confirmed را می‌توان بدون query فرستاد.",
         "requestBody": {
           "required": true,
           "content": {
@@ -339,6 +327,36 @@
                     "business_id": "business-1001",
                     "mode": "knowledge"
                   }
+                },
+                "structured_start": {
+                  "summary": "ساختاریافته ۱ | مشخصات نوبت و بیمار",
+                  "value": {
+                    "appointment": {
+                      "business_id": "business-1001",
+                      "doctor_id": "person-501",
+                      "date": "2030-01-02",
+                      "time": "10:00"
+                    },
+                    "patient": {
+                      "full_name": "بیمار آزمایشی",
+                      "national_id": "0012345679",
+                      "mobile": "09123456789"
+                    }
+                  }
+                },
+                "structured_confirm": {
+                  "summary": "ساختاریافته ۲ | تأیید نوبت پیشنهادی",
+                  "value": {
+                    "session_id": "0123456789abcdef0123456789abcdef",
+                    "confirmed": true
+                  }
+                },
+                "structured_decline": {
+                  "summary": "ساختاریافته ۲ | یا رد نوبت پیشنهادی",
+                  "value": {
+                    "session_id": "0123456789abcdef0123456789abcdef",
+                    "confirmed": false
+                  }
                 }
               }
             }
@@ -379,14 +397,14 @@
                     "summary": "پیام قبل از تأیید",
                     "value": {
                       "action": "TEXT",
-                      "message": "کد ملی ۱۰ رقمی بیمار را بفرمایید."
+                      "message": "ممنون. کد ملی ۱۰ رقمی بیمار رو هم می‌گید؟"
                     }
                   },
                   "confirmed": {
                     "summary": "رزرو پس از تأیید نهایی با دادهٔ آزمایشی",
                     "value": {
                       "action": "BOOK_APPOINTMENT",
-                      "message": "درخواست رزرو برای ثبت آماده شد.",
+                      "message": "ممنون، درخواست نوبت‌تون برای ثبت نهایی آماده‌ست.",
                       "json": {
                         "request_id": "0123456789abcdef0123456789abcdef",
                         "business_id": "business-1001",
@@ -732,11 +750,107 @@
           }
         }
       },
+      "ReservationTurnRequest": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "description": "شناسهٔ مکالمه از هدر X-Reservation-Session. برای confirmed الزامی است."
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "business_id": {
+            "type": "string"
+          },
+          "doctor_id": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "time": {
+            "type": "string",
+            "example": "09:00"
+          },
+          "slot_id": {
+            "type": "string"
+          },
+          "patient": {
+            "$ref": "#/components/schemas/ReservationPatientInput"
+          },
+          "appointment": {
+            "$ref": "#/components/schemas/AppointmentSelection"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "description": "پس از سؤال تأیید، true نوبت نمایش‌داده‌شده را تأیید و false مکالمه را لغو می‌کند. session_id الزامی است."
+          }
+        }
+      },
+      "AppointmentSelection": {
+        "type": "object",
+        "description": "انتخاب پزشک و زمان درخواستی. برای زمان دقیق پزشک، business_id، doctor_id، date و time را بفرستید. slot_id نیز قابل ارسال است.",
+        "minProperties": 1,
+        "additionalProperties": false,
+        "properties": {
+          "business_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "example": "business-1001"
+          },
+          "doctor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "example": "person-501"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "example": "2030-01-02"
+          },
+          "time": {
+            "type": "string",
+            "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$",
+            "example": "10:00"
+          },
+          "slot_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "example": "mehr-demo-1030"
+          }
+        }
+      },
+      "ReservationPatientInput": {
+        "type": "object",
+        "description": "مشخصات بیمار را یک‌جا یا چند مرحله‌ای بفرستید. برای خروجی رزرو، هر سه فیلد باید معتبر باشند.",
+        "properties": {
+          "full_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "example": "بیمار آزمایشی"
+          },
+          "national_id": {
+            "type": "string",
+            "description": "کد ملی ۱۰ رقمی به‌صورت رشته.",
+            "example": "0012345679"
+          },
+          "mobile": {
+            "type": "string",
+            "description": "شماره موبایل ایران در قالب 09 یا +98.",
+            "example": "09123456789"
+          }
+        }
+      },
       "KnowledgeQuery": {
         "type": "object",
-        "required": [
-          "query"
-        ],
         "properties": {
           "business_id": {
             "type": "string",
@@ -786,21 +900,40 @@
             "type": "string"
           },
           "patient": {
-            "type": "object",
-            "properties": {
-              "full_name": {
-                "type": "string"
-              },
-              "mobile": {
-                "type": "string"
-              },
-              "national_id": {
-                "type": "string",
-                "pattern": "^[0-9]{10}$"
-              }
-            }
+            "$ref": "#/components/schemas/ReservationPatientInput"
+          },
+          "appointment": {
+            "$ref": "#/components/schemas/AppointmentSelection"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "description": "پس از سؤال تأیید، true نوبت نمایش‌داده‌شده را تأیید و false مکالمه را لغو می‌کند. session_id الزامی است."
           }
-        }
+        },
+        "anyOf": [
+          {
+            "required": [
+              "query"
+            ]
+          },
+          {
+            "required": [
+              "appointment"
+            ]
+          },
+          {
+            "required": [
+              "session_id",
+              "confirmed"
+            ]
+          },
+          {
+            "required": [
+              "session_id",
+              "patient"
+            ]
+          }
+        ]
       },
       "KnowledgeDocument": {
         "type": "object",

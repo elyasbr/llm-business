@@ -17,15 +17,24 @@ from typing import Any
 from knowledge_text import normalize_persian_text
 
 
-_YES = {"بله", "اره", "آره", "بلی", "تایید", "تایید میکنم", "تایید می کنم", "بله رزرو کنید", "آره رزرو کن", "yes", "confirm"}
-_NO = {"نه", "خیر", "لغو", "نه ممنون", "نمیخوام", "نمی خوام", "رزرو نکنید", "no", "cancel"}
+_YES = {
+    "بله", "اره", "آره", "بلی", "تایید", "تایید میکنم", "تایید می کنم", "بله رزرو کنید",
+    "آره رزرو کن", "بله لطفا", "آره لطفا", "همین خوبه", "همون خوبه", "مناسبه", "yes", "confirm",
+}
+_NO = {
+    "نه", "خیر", "لغو", "نه ممنون", "خیر ممنون", "نه لطفا", "نه فعلا", "نمیخوام", "نمی خوام",
+    "رزرو نکنید", "لغوش کن", "no", "cancel",
+}
+_SELECTION_FIELDS = ("business_id", "doctor_id", "date", "time", "slot_id")
+_PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+_MONTHS = ("ژانویه", "فوریه", "مارس", "آوریل", "مه", "ژوئن", "ژوئیه", "اوت", "سپتامبر", "اکتبر", "نوامبر", "دسامبر")
 _CLOCK = re.compile(r"ساعت\s*(\d{1,2})(?::(\d{2}))?(?![\d:])|(?<!\d)(\d{1,2}):(\d{2})(?!\d)")
 _MOBILE = re.compile(r"(?<!\d)(?:\+98|0098|98|0)9(?:[\s-]*\d){9}(?!\d)")
 _NATIONAL_ID = re.compile(r"(?<![0-9])(?:[0-9][ -]?){9}[0-9](?![0-9])")
 _DOCTOR_TITLE = re.compile(r"\b(?:دکتر|doctor|dr)\s+(?!(?:برای|چه|کدام|در|دارید|می)\b)\w+")
 _PATIENT_STAGES = {"name", "national_id", "mobile", "confirm"}
 _PENDING_STAGES = _PATIENT_STAGES | {"offer"}
-_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+_DATE = re.compile(r"\b[0-9]{4}-[0-9]{2}-[0-9]{2}\b")
 _BOOKING_INQUIRY = re.compile(
     r"\b(?:(?:وقت|نوبت)\s+(?:خالی|آزاد)|(?:اولین|نزدیک\s*ترین)\s+(?:وقت|نوبت)|"
     r"(?:وقت|نوبت)(?:\s+ویزیت)?\s+(?:دارید|دارین|می\s*خوا(?:هم|م)|بگیرم)|"
@@ -59,7 +68,9 @@ class Slot:
 
     @property
     def label(self) -> str:
-        return f"{self.doctor_name}، تاریخ {self.start_at:%Y-%m-%d} ساعت {self.start_at:%H:%M}"
+        date = self.start_at
+        day = f"{date.day} {_MONTHS[date.month - 1]} {date.year}".translate(_PERSIAN_DIGITS)
+        return f"ساعت {_display_time(date.strftime('%H:%M'))}، {day} با {self.doctor_name}"
 
 
 class ReservationFlow:
@@ -94,7 +105,7 @@ class ReservationFlow:
                 slots.append(Slot(*fields, starts, row.get("available", True)))
             return sorted(slots, key=lambda slot: slot.start_at)
         except (OSError, ValueError, TypeError, KeyError) as exc:
-            raise ScheduleError("برنامهٔ نوبت‌دهی در دسترس نیست.") from exc
+            raise ScheduleError("ببخشید، الان نمی‌تونم برنامهٔ نوبت‌ها رو ببینم. لطفاً کمی بعد دوباره امتحان کنید.") from exc
 
     def start_for_doctor(self, business_id: str, doctor_id: str, doctor_name: str) -> str:
         session_id = uuid.uuid4().hex
@@ -113,19 +124,39 @@ class ReservationFlow:
         message = body.get("message", "")
         if not isinstance(message, str) or len(message) > 2000:
             raise ReservationError("message باید متن با حداکثر ۲۰۰۰ نویسه باشد.")
+        selection = {key: body[key] for key in _SELECTION_FIELDS if key in body}
+        if "appointment" in body:
+            appointment = body["appointment"]
+            if not isinstance(appointment, dict) or not appointment or appointment.keys() - set(_SELECTION_FIELDS):
+                raise ReservationError("appointment باید یک آبجکت JSON با فیلدهای زمان یا پزشک باشد.")
+            if any(key in selection and selection[key] != value for key, value in appointment.items()):
+                raise ReservationError("اطلاعات نوبت داخل appointment و بیرونش باید یکی باشند.")
+            selection.update(appointment)
+
+        decision = re.sub(r"[.!؟?،؛\u064b-\u0652]", "", normalize_persian_text(message)).strip()
+        if "confirmed" in body:
+            if not session_id:
+                raise ReservationError("برای تأیید یا رد نوبت، session_id هم باید فرستاده شود.")
+            confirmed = body["confirmed"]
+            if type(confirmed) is not bool:
+                raise ReservationError("confirmed باید true یا false باشد.")
+            if (confirmed and decision in _NO) or (not confirmed and decision in _YES):
+                raise ReservationError("متن و مقدار confirmed دو پاسخ متفاوت می‌دهند.")
+            decision = "بله" if confirmed else "خیر"
+
         patient = body.get("patient", {})
         if not isinstance(patient, dict):
-            raise ReservationError("patient باید یک شیء JSON باشد.")
-        for fields, keys in ((body, ("business_id", "doctor_id", "date", "time", "slot_id")), (patient, ("full_name", "national_id", "mobile"))):
+            raise ReservationError("patient باید یک آبجکت JSON باشد.")
+        for fields, keys in ((selection, _SELECTION_FIELDS), (patient, ("full_name", "national_id", "mobile"))):
             for key in keys:
                 if key in fields and (not isinstance(fields[key], str) or not fields[key].strip() or len(fields[key]) > 200):
                     raise ReservationError(f"مقدار {key} معتبر نیست.")
         try:
-            if "date" in body:
-                if not _DATE.fullmatch(body["date"]):
+            if "date" in selection:
+                if not _DATE.fullmatch(selection["date"]):
                     raise ValueError
-                datetime.strptime(body["date"], "%Y-%m-%d")
-            if "time" in body and not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", body["time"]):
+                datetime.strptime(selection["date"], "%Y-%m-%d")
+            if "time" in selection and not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", selection["time"]):
                 raise ValueError
         except ValueError as exc:
             raise ReservationError("تاریخ YYYY-MM-DD و ساعت HH:MM را وارد کنید.") from exc
@@ -142,26 +173,29 @@ class ReservationFlow:
             else:
                 session_id = uuid.uuid4().hex
                 state = {"stage": "search"}
-            response = self._advance(state, session_id, message, body, patient)
+            response = self._advance(
+                state, session_id, message, decision, {key: value.strip() for key, value in selection.items()}, patient,
+                structured="appointment" in body,
+            )
             connection.execute(
                 "INSERT INTO reservation_sessions VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET expires=excluded.expires, state=excluded.state",
                 (session_id, now + _SESSION_TTL, json.dumps(state, ensure_ascii=False)),
             )
         return session_id, response
 
-    def _advance(self, state: dict, session_id: str, message: str, body: dict, patient: dict) -> str | dict:
+    def _advance(
+        self, state: dict, session_id: str, message: str, decision: str, selection: dict, patient: dict, *, structured: bool,
+    ) -> str | dict:
         text = normalize_persian_text(message)
-        decision = re.sub(r"[.!؟?،]+$", "", text).strip()
-        selection = {key: body[key].strip() for key in ("business_id", "doctor_id", "date", "time", "slot_id") if key in body}
         stage = state["stage"]
         if stage == "complete":
             if decision in _YES and not selection and not patient and "national_id" in state["payload"]["patient"]:
                 return state["payload"]
-            return "درخواست رزرو این مکالمه آماده شده است. برای نوبت دیگری مکالمهٔ جدیدی شروع کنید."
+            return "درخواست این نوبت آماده‌ست. اگه نوبت دیگه‌ای می‌خواید، می‌تونید یه گفت‌وگوی تازه شروع کنید."
         if stage == "cancelled" or decision in _NO:
             state.clear()
             state["stage"] = "cancelled"
-            return "درخواست رزرو ثبت نشد."
+            return "باشه، فعلاً نوبتی براتون رزرو نمی‌کنیم."
 
         schedule = self._schedule()
         slots = [slot for slot in schedule if slot.available and slot.start_at > datetime.now(slot.start_at.tzinfo)]
@@ -191,12 +225,12 @@ class ReservationFlow:
                     candidates = [candidate for candidate in candidates if candidate[1:3] == previous]
                     if not candidates:
                         state["stage"] = "doctor"
-                        return "چند پزشک با این نام پیدا شدند. نام کامل پزشک یا شناسهٔ او را بفرمایید."
+                        return "چند تا پزشک با این اسم داریم. اسم کامل دکتر یا شناسه‌شون رو می‌گید؟"
                 _, business, doctor, name = candidates[0]
                 selection.update(business_id=business, doctor_id=doctor, doctor_name=name)
             elif _DOCTOR_TITLE.search(text) or stage == "doctor":
                 state["stage"] = "doctor"
-                return "پزشک درخواستی در برنامهٔ نوبت‌دهی پیدا نشد. نام کامل یا شناسهٔ پزشک را بفرمایید."
+                return "ببخشید، با این اسم نتونستم دکتر رو پیدا کنم. اسم کامل یا شناسه‌شون رو می‌گید؟"
 
         if "doctor_id" in selection and selection["doctor_id"] != state.get("doctor_id"):
             state.pop("doctor_name", None)
@@ -217,19 +251,19 @@ class ReservationFlow:
         if "full_name" in patient:
             name = patient["full_name"].strip()
             if not _valid_name(name):
-                return "نام و نام خانوادگی بیمار را کامل بفرمایید."
+                return "لطفاً هم نام و هم نام خانوادگی بیمار رو بگید."
             patient_changed |= name != state.get("full_name")
             state["full_name"] = name
         if "national_id" in patient or (stage == "national_id" and decision not in _YES):
             national_id = _national_id(patient.get("national_id", text), strict="national_id" in patient)
             if not national_id:
-                return "کد ملی ۱۰ رقمی معتبر بیمار را بفرمایید."
+                return "ببخشید، این کد ملی درست به نظر نمی‌رسه. لطفاً هر ۱۰ رقم رو دوباره بگید."
             patient_changed |= national_id != state.get("national_id")
             state["national_id"] = national_id
-        if "mobile" in patient or (stage == "mobile" and _MOBILE.search(text)):
+        if "mobile" in patient or (stage == "mobile" and text and decision not in _YES):
             mobile = _mobile(patient.get("mobile", text), strict="mobile" in patient)
             if not mobile:
-                return "شمارهٔ موبایل معتبر بیمار را بفرمایید."
+                return "ببخشید، شمارهٔ موبایل کامل نیست یا اشتباهه. لطفاً دوباره بگید."
             patient_changed |= mobile != state.get("mobile")
             state["mobile"] = mobile
         name = re.sub(r"^(?:اسمم|نامم|اسم من|نام من|نام بیمار)\s*[:،]?\s*", "", message.strip())
@@ -249,31 +283,31 @@ class ReservationFlow:
             return payload
 
         if stage == "offer" and decision not in _YES and offer is not None:
-            return f"{offer.label}. این وقت برایتان مناسب است؟ بله یا خیر بفرمایید."
+            return f"وقت پیشنهادی {offer.label} هست. براتون مناسبه؟"
         if stage in _PENDING_STAGES and offer is not None:
             if not state.get("full_name"):
                 state["stage"] = "name"
-                return "نام و نام خانوادگی بیمار را بفرمایید."
+                return "حتماً. لطفاً نام و نام خانوادگی بیمار رو بگید."
             if not state.get("national_id"):
                 state["stage"] = "national_id"
-                return "کد ملی ۱۰ رقمی بیمار را بفرمایید."
+                return "ممنون. کد ملی ۱۰ رقمی بیمار رو هم می‌گید؟"
             if not state.get("mobile"):
                 state["stage"] = "mobile"
-                return "شمارهٔ موبایل بیمار را بفرمایید."
+                return "لطفاً شمارهٔ موبایل بیمار رو هم بگید."
             state["stage"] = "confirm"
-            return f"{offer.label} برای {state['full_name']}. رزرو را تأیید می‌کنید؟ بله یا خیر بفرمایید."
+            return _confirmation_prompt(offer, state["full_name"])
         if stage in _PENDING_STAGES:
             state.pop("offer", None)
             state.pop("slot_id", None)
             state["stage"] = "search"
-            return "وقت پیشنهادی دیگر خالی نیست. برای پیدا کردن وقت دیگری، ساعت یا تاریخ جدید را بفرمایید."
+            return "متأسفم، اون وقت دیگه خالی نیست. چه روز یا ساعت دیگه‌ای براتون مناسبه؟"
 
         relevant = [slot for slot in slots if (not state.get("business_id") or slot.business_id == state["business_id"])
                     and (not state.get("doctor_id") or slot.doctor_id == state["doctor_id"])
                     and (not state.get("slot_id") or slot.slot_id == state["slot_id"])
                     and (not state.get("date") or slot.start_at.date().isoformat() == state["date"])]
         if len({slot.business_id for slot in relevant}) > 1:
-            return "کدام درمانگاه را در نظر دارید؟ شناسهٔ کسب‌وکار را بفرمایید."
+            return "برای کدوم درمانگاه وقت می‌خواید؟ لطفاً شناسهٔ درمانگاه رو بگید."
         requested = state.get("time")
         doctor = state.get("doctor_name") or directory.get((state.get("business_id"), state.get("doctor_id")))
         if not relevant:
@@ -281,16 +315,29 @@ class ReservationFlow:
             if state.get("doctor_id") and not doctor:
                 doctor = "پزشک درخواستی"
             if doctor and requested:
-                return f"برای ساعت {requested} نزد {doctor} وقت خالی نداریم. ساعت یا تاریخ دیگری را بفرمایید."
+                return f"متأسفم، برای ساعت {_display_time(requested)} با {doctor} وقت خالی نداریم. چه روز یا ساعت دیگه‌ای براتون مناسبه؟"
             if doctor:
-                return f"برای {doctor} در زمان درخواستی وقت خالی نداریم. ساعت یا تاریخ دیگری را بفرمایید."
-            return "در محدودهٔ درخواستی وقت خالی پیدا نشد. تاریخ یا پزشک دیگری را بفرمایید."
+                return f"متأسفم، برای اون زمان با {doctor} وقت خالی نداریم. چه روز یا ساعت دیگه‌ای براتون مناسبه؟"
+            return "متأسفم، برای زمانی که گفتید وقت خالی نداریم. یه روز یا ساعت دیگه براتون مناسبه؟"
         exact = next((slot for slot in relevant if slot.start_at.strftime("%H:%M") == requested), None)
         offer = exact or relevant[0]
         state.update(stage="offer", offer=_offer_key(offer), doctor_id=offer.doctor_id,
                      doctor_name=offer.doctor_name, business_id=offer.business_id)
-        prefix = f"برای ساعت {requested} نزد {offer.doctor_name} وقت خالی نداریم. " if requested and exact is None else ""
-        return f"{prefix}وقت پیشنهادی {offer.label} است. این وقت برایتان مناسب است؟ بله یا خیر بفرمایید."
+        prefix = ""
+        if requested and exact is None:
+            prefix = f"متأسفم، برای ساعت {_display_time(requested)} با {offer.doctor_name} وقت خالی نداریم. "
+        if structured and all(state.get(key) for key in ("full_name", "national_id", "mobile")):
+            state["stage"] = "confirm"
+            return prefix + _confirmation_prompt(offer, state["full_name"])
+        return f"{prefix}می‌تونم {offer.label} رو پیشنهاد بدم. براتون مناسبه؟"
+
+
+def _display_time(value: str) -> str:
+    return value.translate(_PERSIAN_DIGITS)
+
+
+def _confirmation_prompt(offer: Slot, name: str) -> str:
+    return f"برای {name}، {offer.label} وقت داریم. همین وقت رو رزرو کنم؟"
 
 
 def _offer_key(slot: Slot) -> list[str]:
