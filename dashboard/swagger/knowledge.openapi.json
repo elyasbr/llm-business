@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "API پایگاه دانش معنایی کلینیک",
-    "version": "2.1.0",
+    "version": "2.2.0",
     "description": "سند JSON همراه Embedding در **ChromaDB** ذخیره می‌شود. **Knowledge Query** سؤال Exon را می‌گیرد و اطلاعات مرتبط و Action پیشنهادی را برمی‌گرداند. نمونهٔ کلینیک تخصصی مهر برای ثبت و آزمایش آماده است. وضعیت مدل را قبل از ثبت در [/readyz](/readyz) بررسی کنید."
   },
   "servers": [{"url":"/","description":"سرور فعلی"}],
@@ -103,78 +103,7 @@
                 "example": "شمارهٔ موبایل بیمار را بفرمایید."
               },
               "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "action",
-                    "request_id",
-                    "business_id",
-                    "appointment",
-                    "patient"
-                  ],
-                  "properties": {
-                    "action": {
-                      "type": "string",
-                      "enum": [
-                        "BOOK_APPOINTMENT"
-                      ]
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
-                    "business_id": {
-                      "type": "string"
-                    },
-                    "appointment": {
-                      "type": "object",
-                      "required": [
-                        "slot_id",
-                        "doctor_id",
-                        "doctor_name",
-                        "start_at",
-                        "date",
-                        "time"
-                      ],
-                      "properties": {
-                        "slot_id": {
-                          "type": "string"
-                        },
-                        "doctor_id": {
-                          "type": "string"
-                        },
-                        "doctor_name": {
-                          "type": "string"
-                        },
-                        "time": {
-                          "type": "string"
-                        },
-                        "start_at": {
-                          "type": "string",
-                          "format": "date-time"
-                        },
-                        "date": {
-                          "type": "string",
-                          "format": "date"
-                        }
-                      }
-                    },
-                    "patient": {
-                      "type": "object",
-                      "required": [
-                        "full_name",
-                        "mobile"
-                      ],
-                      "properties": {
-                        "full_name": {
-                          "type": "string"
-                        },
-                        "mobile": {
-                          "type": "string"
-                        }
-                      }
-                    }
-                  }
-                }
+                "schema": {"$ref": "#/components/schemas/ReservationRequest"}
               }
             }
           },
@@ -225,14 +154,26 @@
       "post": {
         "tags": ["جست‌وجوی معنایی Exon"],
         "operationId": "queryKnowledge",
-        "summary": "Knowledge Query | بازیابی اطلاعات و پیشنهاد Action",
-        "description": "اگر business_id ارسال شود، جست‌وجو در همان کسب‌وکار انجام می‌شود. در نبود این فیلد، کل ChromaDB جست‌وجو می‌شود. نام صریح کلینیک باید در داده‌ها وجود داشته باشد. قیمت و اطلاعات طرف‌های قرارداد در asset برمی‌گردد. Action بر پایهٔ نوع بهترین نتیجه تعیین می‌شود. هر نتیجه شامل شناسهٔ اصلی، شناسهٔ سند منبع، دادهٔ مرتبط و امتیاز شباهت است.",
+        "summary": "Knowledge Query | جست‌وجوی اطلاعات و مکالمهٔ نوبت‌دهی",
+        "description": "Exon سؤال‌های جست‌وجو و نوبت‌دهی را به همین مسیر می‌فرستد. برای رزرو می‌توانید mode را reservation بفرستید. در ادامهٔ رزرو، مقدار هدر X-Reservation-Session را در session_id بفرستید. پاسخ مکالمه text/plain است و فقط تأیید نهایی فایل reservation.json را برمی‌گرداند. جست‌وجوی اطلاعات در کسب‌وکار مشخص‌شده یا، در نبود business_id، در کل ChromaDB انجام می‌شود.",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {"$ref":"#/components/schemas/KnowledgeQuery"},
               "examples": {
+                "first_available": {
+                  "summary": "رزرو | پرسیدن اولین وقت خالی",
+                  "value": {"business_id": "business-1001", "query": "اولین وقت خالی برای چه ساعتیه؟"}
+                },
+                "requested_time": {
+                  "summary": "رزرو | بررسی ساعت ۹",
+                  "value": {"business_id": "business-1001", "query": "دکتر محمدی برای ساعت ۹ وقت خالی دارید؟"}
+                },
+                "reservation_reply": {
+                  "summary": "رزرو | پاسخ با شناسهٔ واقعی مکالمه از هدر درخواست قبلی",
+                  "value": {"session_id": "0123456789abcdef0123456789abcdef", "query": "بله"}
+                },
                 "global_clinic": {
                   "summary": "جست‌وجوی جهانی با نام کلینیک",
                   "value": {"query": "کلینیک مهر", "limit": 1}
@@ -275,10 +216,29 @@
         },
         "responses": {
           "200": {
-            "description": "نتایج مرتبط و Action پیشنهادی. وقتی نتیجهٔ مرتبطی پیدا نشود، Action برابر NO_MATCH و فهرست خالی است.",
+            "description": "متن مکالمه، فایل رزرو پس از تأیید نهایی، یا نتیجهٔ جست‌وجوی اطلاعات.",
+            "headers": {
+              "X-Reservation-Session": {
+                "description": "شناسهٔ مکالمهٔ رزرو برای درخواست بعدی.",
+                "schema": {"type": "string"}
+              },
+              "Content-Disposition": {
+                "description": "فقط هنگام دانلود فایل رزرو.",
+                "schema": {"type": "string", "example": "attachment; filename=\"reservation.json\""}
+              }
+            },
             "content": {
+              "text/plain": {
+                "schema": {"type": "string"},
+                "example": "نام و نام خانوادگی بیمار را بفرمایید."
+              },
               "application/json": {
-                "schema": {"$ref":"#/components/schemas/KnowledgeQueryResult"},
+                "schema": {
+                  "oneOf": [
+                    {"$ref": "#/components/schemas/KnowledgeQueryResult"},
+                    {"$ref": "#/components/schemas/ReservationRequest"}
+                  ]
+                },
                 "examples": {
                   "doctor_price": {
                     "summary": "قیمت ویزیت دکتر محمدی",
@@ -326,10 +286,46 @@
               }
             }
           },
-          "400": {"$ref":"#/components/responses/BadRequest"},
+          "400": {
+            "description": "بدنهٔ JSON یا شناسه نامعتبر است.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeError"
+                },
+                "example": {
+                  "status": "INVALID_DOCUMENT",
+                  "message": "فیلد id معتبر را بفرستید."
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "401": {"$ref":"#/components/responses/Unauthorized"},
           "413": {"$ref":"#/components/responses/TooLarge"},
-          "503": {"$ref":"#/components/responses/Unavailable"}
+          "503": {
+            "description": "ChromaDB یا مدل Embedding در دسترس نیست.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeError"
+                },
+                "example": {
+                  "status": "KNOWLEDGE_UNAVAILABLE",
+                  "message": "دسترسی به پایگاه دانش یا مدل Embedding ممکن نیست."
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -493,6 +489,78 @@
       }
     },
     "schemas": {
+      "ReservationRequest": {
+        "type": "object",
+        "required": [
+          "action",
+          "request_id",
+          "business_id",
+          "appointment",
+          "patient"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "BOOK_APPOINTMENT"
+            ]
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "business_id": {
+            "type": "string"
+          },
+          "appointment": {
+            "type": "object",
+            "required": [
+              "slot_id",
+              "doctor_id",
+              "doctor_name",
+              "start_at",
+              "date",
+              "time"
+            ],
+            "properties": {
+              "slot_id": {
+                "type": "string"
+              },
+              "doctor_id": {
+                "type": "string"
+              },
+              "doctor_name": {
+                "type": "string"
+              },
+              "time": {
+                "type": "string"
+              },
+              "start_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "date": {
+                "type": "string",
+                "format": "date"
+              }
+            }
+          },
+          "patient": {
+            "type": "object",
+            "required": [
+              "full_name",
+              "mobile"
+            ],
+            "properties": {
+              "full_name": {
+                "type": "string"
+              },
+              "mobile": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "KnowledgeQuery": {
         "type": "object",
         "required": ["query"],
@@ -515,7 +583,28 @@
             "minimum": 1,
             "maximum": 10,
             "default": 3,
-            "description": "حداکثر تعداد نتایج."
+            "description": "حداکثر تعداد نتایج جست‌وجوی اطلاعات."
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["knowledge", "reservation"],
+            "description": "اختیاری. برای انتخاب صریح نوع عملیات. در نبود آن، سؤال روشنِ نوبت‌دهی یا session_id مسیر رزرو را انتخاب می‌کند."
+          },
+          "session_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "description": "شناسهٔ دریافتی از X-Reservation-Session در پاسخ قبلی."
+          },
+          "doctor_id": {"type": "string"},
+          "date": {"type": "string", "format": "date"},
+          "time": {"type": "string", "example": "09:00"},
+          "slot_id": {"type": "string"},
+          "patient": {
+            "type": "object",
+            "properties": {
+              "full_name": {"type": "string"},
+              "mobile": {"type": "string"}
+            }
           }
         }
       },

@@ -21,6 +21,12 @@ _NO = {"نه", "خیر", "لغو", "نه ممنون", "نمیخوام", "نمی 
 _CLOCK = re.compile(r"ساعت\s*(\d{1,2})(?::(\d{2}))?(?![\d:])|(?<!\d)(\d{1,2}):(\d{2})(?!\d)")
 _MOBILE = re.compile(r"(?<!\d)(?:\+98|0098|98|0)9(?:[\s-]*\d){9}(?!\d)")
 _DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+_BOOKING_INQUIRY = re.compile(
+    r"\b(?:(?:وقت|نوبت)\s+(?:خالی|آزاد)|(?:اولین|نزدیک\s*ترین)\s+(?:وقت|نوبت)|"
+    r"(?:وقت|نوبت)(?:\s+ویزیت)?\s+(?:دارید|دارین|می\s*خوا(?:هم|م)|بگیرم)|"
+    r"رزرو\s+(?:وقت|نوبت)|(?:وقت|نوبت)\s+رزرو)\b"
+)
+_PRICE_INQUIRY = re.compile(r"\b(?:قیمت|هزینه|تعرفه)\b")
 _SESSION_TTL = 24 * 60 * 60
 
 
@@ -30,6 +36,11 @@ class ReservationError(ValueError):
 
 class ScheduleError(RuntimeError):
     pass
+
+
+def is_reservation_inquiry(message: str) -> bool:
+    text = normalize_persian_text(message)
+    return bool(_BOOKING_INQUIRY.search(text) and not _PRICE_INQUIRY.search(text))
 
 
 @dataclass(frozen=True)

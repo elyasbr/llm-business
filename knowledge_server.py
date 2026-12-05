@@ -14,7 +14,6 @@ from threading import Thread
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from reservation_flow import ReservationError, ReservationFlow, ScheduleError
 
 from knowledge_query import DEFAULT_RESULT_LIMIT, MAX_QUERY_LENGTH, MAX_RESULT_LIMIT, query_knowledge
 from knowledge_store import (
@@ -27,6 +26,7 @@ from knowledge_store import (
     document_id,
     embedding_model,
 )
+from reservation_flow import ReservationError, ReservationFlow, ScheduleError, is_reservation_inquiry
 
 
 _LOG = logging.getLogger(__name__)
@@ -148,24 +148,12 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
                 if body is None:
                     self._send_json({"status": "INVALID_JSON", "message": error}, HTTPStatus.BAD_REQUEST)
                     return
+                if path == "/query":
+                    self._handle_query(body)
+                    return
                 model_status = self.server.model_status
                 if model_status != "READY":
                     self._send_model_status(model_status)
-                    return
-                if path == "/query":
-                    business_id = None
-                    if "business_id" in body:
-                        try:
-                            business_id = document_id(body["business_id"])
-                        except InvalidDocument as exc:
-                            raise InvalidDocument("اگر business_id ارسال می‌شود، باید یک شناسهٔ معتبر باشد.") from exc
-                    text = body.get("query")
-                    limit = body.get("limit", DEFAULT_RESULT_LIMIT)
-                    if not isinstance(text, str) or len(text.strip()) > MAX_QUERY_LENGTH or not any(ch.isalnum() for ch in text):
-                        raise InvalidDocument("فیلد query باید متن معنادار و حداکثر ۱۰۰۰ نویسه باشد.")
-                    if type(limit) is not int or not 1 <= limit <= MAX_RESULT_LIMIT:
-                        raise InvalidDocument("فیلد limit باید عدد صحیح بین ۱ تا ۱۰ باشد.")
-                    self._send_json(query_knowledge(self.server.store, text.strip(), limit, business_id=business_id))
                     return
                 replace = method == "PUT"
                 self.server.store.save(body, replace=replace)
@@ -207,6 +195,33 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
                 HTTPStatus.SERVICE_UNAVAILABLE,
             )
 
+    def _handle_query(self, body: dict[str, Any]) -> None:
+        text = body.get("query")
+        if not isinstance(text, str) or len(text.strip()) > MAX_QUERY_LENGTH or not any(ch.isalnum() for ch in text):
+            raise InvalidDocument("فیلد query باید متن معنادار و حداکثر ۱۰۰۰ نویسه باشد.")
+        text = text.strip()
+        mode = body.get("mode")
+        if "mode" in body and mode not in ("knowledge", "reservation"):
+            raise InvalidDocument("فیلد mode باید knowledge یا reservation باشد.")
+        if mode == "reservation" or (mode is None and ("session_id" in body or is_reservation_inquiry(text))):
+            self._reply_to_reservation({**body, "message": text})
+            return
+
+        model_status = self.server.model_status
+        if model_status != "READY":
+            self._send_model_status(model_status)
+            return
+        business_id = None
+        if "business_id" in body:
+            try:
+                business_id = document_id(body["business_id"])
+            except InvalidDocument as exc:
+                raise InvalidDocument("اگر business_id ارسال می‌شود، باید یک شناسهٔ معتبر باشد.") from exc
+        limit = body.get("limit", DEFAULT_RESULT_LIMIT)
+        if type(limit) is not int or not 1 <= limit <= MAX_RESULT_LIMIT:
+            raise InvalidDocument("فیلد limit باید عدد صحیح بین ۱ تا ۱۰ باشد.")
+        self._send_json(query_knowledge(self.server.store, text, limit, business_id=business_id))
+
     def _send_reservation(self, status: HTTPStatus, message: str | dict[str, Any], session_id: str | None = None) -> None:
         attachment = isinstance(message, dict)
         content = json.dumps(message, ensure_ascii=False) if attachment else message
@@ -240,8 +255,15 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
             body, error = self._read_json_body(length)
             if body is None:
                 raise ReservationError(error)
-            session_id, message = self.server.reservation.turn(body)
         except ValueError as exc:
+            self._send_reservation(HTTPStatus.BAD_REQUEST, str(exc))
+            return
+        self._reply_to_reservation(body)
+
+    def _reply_to_reservation(self, body: dict[str, Any]) -> None:
+        try:
+            session_id, message = self.server.reservation.turn(body)
+        except ReservationError as exc:
             self._send_reservation(HTTPStatus.BAD_REQUEST, str(exc))
             return
         except ScheduleError as exc:
