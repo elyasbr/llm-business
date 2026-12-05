@@ -1,14 +1,23 @@
 name: exon-knowledge
 
+x-knowledge-build: &knowledge-build
+  context: .
+  args:
+    PYTHON_IMAGE: ${PYTHON_IMAGE:-ghcr.io/astral-sh/uv:python3.12-bookworm-slim}
+    TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download-r2.pytorch.org/whl/cpu}
+    TORCH_WHEEL: ${TORCH_WHEEL:-}
+
+x-knowledge-healthcheck: &knowledge-healthcheck
+  test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/readyz', timeout=5).close()"]
+  interval: 10s
+  timeout: 6s
+  retries: 5
+  start_period: 40m
+
 services:
   knowledge:
     container_name: knowledge
-    build:
-      context: .
-      args:
-        PYTHON_IMAGE: ${PYTHON_IMAGE:-ghcr.io/astral-sh/uv:python3.12-bookworm-slim}
-        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download-r2.pytorch.org/whl/cpu}
-        TORCH_WHEEL: ${TORCH_WHEEL:-}
+    build: *knowledge-build
     init: true
     ports:
       - "8080:8080"
@@ -26,12 +35,28 @@ services:
       - ./reservation-config:/opt/reservation-config:ro
       - model-cache:/home/knowledge/.cache/huggingface
       - ./embedding-model:/opt/embedding-model:ro
-    healthcheck:
-      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/readyz', timeout=5).close()"]
-      interval: 10s
-      timeout: 6s
-      retries: 5
-      start_period: 40m
+    healthcheck: *knowledge-healthcheck
+
+  knowledge-demo:
+    profiles: [demo]
+    build: *knowledge-build
+    init: true
+    ports:
+      - "127.0.0.1:8089:8080"
+    environment:
+      CLINIC_CHROMA_PATH: /tmp/knowledge-demo/chroma
+      CLINIC_RESERVATION_DB: /tmp/knowledge-demo/sessions.sqlite3
+      CLINIC_RESERVATION_SCHEDULE: /app/examples/appointment-slots.example.json
+      CLINIC_DEMO_SEED: /app/examples/mehr-clinic.json
+      HF_HUB_OFFLINE: ${HF_HUB_OFFLINE:-0}
+      HF_HUB_DISABLE_XET: ${HF_HUB_DISABLE_XET:-1}
+      HF_HUB_DOWNLOAD_TIMEOUT: ${HF_HUB_DOWNLOAD_TIMEOUT:-60}
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - model-cache:/home/knowledge/.cache/huggingface
+      - ./embedding-model:/opt/embedding-model:ro
+    healthcheck: *knowledge-healthcheck
 
 volumes:
   knowledge-data:

@@ -197,7 +197,7 @@
         ],
         "operationId": "queryKnowledge",
         "summary": "Knowledge Query | جست‌وجوی اطلاعات و مکالمهٔ نوبت‌دهی",
-        "description": "مسیر Exon برای جست‌وجو و رزرو. نتیجهٔ عادی action برابر TEXT و فقط message دارد. برای جست‌وجوی دقیق پزشک و پرسیدن وقت او، X-Reservation-Session را در session_id درخواست بعدی بفرستید. نام پزشک و شناسهٔ او در همان مکالمه حفظ می‌شوند. پس از تأیید نهایی، فایل رزرو با action برابر BOOK_APPOINTMENT و فیلدهای message و json برمی‌گردد.",
+        "description": "مسیر Exon برای جست‌وجو و رزرو. نتیجهٔ عادی action برابر TEXT و فقط message دارد. برای جست‌وجوی دقیق پزشک و پرسیدن وقت او، X-Reservation-Session را در session_id درخواست بعدی بفرستید. نام پزشک و شناسهٔ او در همان مکالمه حفظ می‌شوند. پس از تأیید نهایی، فایل رزرو با action برابر BOOK_APPOINTMENT و فیلدهای message و json برمی‌گردد. در Swagger نمونه‌های ۱ تا ۷ را به‌ترتیب اجرا کنید. شناسهٔ نمونه در همین تب از هدر آخرین پاسخ مکالمه جایگزین می‌شود.",
         "requestBody": {
           "required": true,
           "content": {
@@ -207,24 +207,59 @@
               },
               "examples": {
                 "surname": {
-                  "summary": "جست‌وجوی دقیق پزشک با نام خانوادگی",
+                  "summary": "۱ | جست‌وجوی محمدی",
                   "value": {
                     "business_id": "business-1001",
                     "query": "محمدی"
                   }
                 },
                 "requested_time": {
-                  "summary": "رزرو | بررسی ساعت ۱۰ فقط برای دکتر محمدی",
+                  "summary": "۲ | درخواست ساعت ۱۰ در ادامهٔ همان مکالمه",
                   "value": {
-                    "business_id": "business-1001",
-                    "query": "دکتر محمدی برای ساعت ۱۰ وقت خالی دارید؟"
+                    "query": "ساعت ۱۰",
+                    "session_id": "0123456789abcdef0123456789abcdef"
                   }
                 },
                 "reservation_reply": {
-                  "summary": "رزرو | پاسخ با شناسهٔ واقعی مکالمه از هدر درخواست قبلی",
+                  "summary": "۳ | پذیرش ساعت ۱۰:۳۰",
                   "value": {
                     "session_id": "0123456789abcdef0123456789abcdef",
                     "query": "بله"
+                  }
+                },
+                "sample_name": {
+                  "summary": "۴ | نام کامل آزمایشی",
+                  "value": {
+                    "query": "بیمار آزمایشی",
+                    "session_id": "0123456789abcdef0123456789abcdef"
+                  }
+                },
+                "sample_national_id": {
+                  "summary": "۵ | کد ملی آزمایشی",
+                  "value": {
+                    "query": "۰۰۱۲۳۴۵۶۷۹",
+                    "session_id": "0123456789abcdef0123456789abcdef"
+                  }
+                },
+                "sample_mobile": {
+                  "summary": "۶ | شماره موبایل آزمایشی",
+                  "value": {
+                    "query": "۰۹۱۲۳۴۵۶۷۸۹",
+                    "session_id": "0123456789abcdef0123456789abcdef"
+                  }
+                },
+                "booking_confirm": {
+                  "summary": "۷ | تأیید نهایی و دریافت فایل رزرو",
+                  "value": {
+                    "query": "بله",
+                    "session_id": "0123456789abcdef0123456789abcdef"
+                  }
+                },
+                "booking_decline": {
+                  "summary": "رزرو | پاسخ خیر در مکالمهٔ جاری",
+                  "value": {
+                    "query": "خیر",
+                    "session_id": "0123456789abcdef0123456789abcdef"
                   }
                 },
                 "first_available": {

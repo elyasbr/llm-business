@@ -1,3 +1,12 @@
+const sampleSession = "0123456789abcdef0123456789abcdef";
+const conversationPaths = new Set(["/api/v1/knowledge/query", "/api/v1/reservation/turn"]);
+let latestReservationSession;
+
+function isLocalConversation(resource) {
+  const url = new URL(resource, window.location.href);
+  return url.origin === window.location.origin && conversationPaths.has(url.pathname);
+}
+
 SwaggerUIBundle({
   dom_id: "#swagger-ui",
   url: "/api/v1/knowledge/openapi.json",
@@ -6,4 +15,30 @@ SwaggerUIBundle({
   defaultModelsExpandDepth: -1,
   persistAuthorization: false,
   validatorUrl: null,
+  requestInterceptor(request) {
+    if (request.method?.toUpperCase() !== "POST" || !isLocalConversation(request.url) || typeof request.body !== "string") {
+      return request;
+    }
+    let body;
+    try {
+      body = JSON.parse(request.body);
+    } catch {
+      return request;
+    }
+    if (body?.session_id === sampleSession && latestReservationSession) {
+      request.body = JSON.stringify({ ...body, session_id: latestReservationSession });
+    } else if (body && !body.session_id) {
+      latestReservationSession = undefined;
+    }
+    return request;
+  },
+  responseInterceptor(response) {
+    if (response.url && isLocalConversation(response.url)) {
+      const session = response.headers?.["x-reservation-session"];
+      if (/^[a-f0-9]{32}$/.test(session)) {
+        latestReservationSession = session;
+      }
+    }
+    return response;
+  },
 });

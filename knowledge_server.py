@@ -46,6 +46,7 @@ _METHODS = "GET, POST, PUT, DELETE, OPTIONS"
 _MODEL_MESSAGES = {
     "MODEL_LOADING": "مدل جست‌وجو در حال آماده‌شدن است. وضعیت را در مسیر /readyz بررسی کنید.",
     "MODEL_UNAVAILABLE": "مدل جست‌وجو آماده نشد. گزارش Docker و دسترسی به فایل‌های مدل را بررسی کنید.",
+    "DEMO_DATA_UNAVAILABLE": "دادهٔ نمونه آماده نشد. گزارش Docker را بررسی کنید.",
 }
 _SWAGGER_INDEX = ("index.html", "text/html; charset=utf-8")
 _ASSETS = {
@@ -59,8 +60,12 @@ _ASSETS = {
 
 
 class KnowledgeServer(ThreadingHTTPServer):
-    def __init__(self, address: tuple[str, int], store: KnowledgeStore, api_key: str, reservation: ReservationFlow) -> None:
+    def __init__(
+        self, address: tuple[str, int], store: KnowledgeStore, api_key: str, reservation: ReservationFlow,
+        demo_seed: Path | None = None,
+    ) -> None:
         self.store = store
+        self.demo_seed = demo_seed
         self.reservation = reservation
         self.api_key = api_key
         self.model_status = "MODEL_LOADING"
@@ -75,9 +80,23 @@ class KnowledgeServer(ThreadingHTTPServer):
         except Exception:
             self.model_status = "MODEL_UNAVAILABLE"
             _LOG.exception("Embedding model preparation failed")
-        else:
-            self.model_status = "READY"
-            _LOG.info("Embedding model ready")
+            return
+
+        if self.demo_seed is not None:
+            try:
+                document = json.loads(self.demo_seed.read_text(encoding="utf-8"))
+                self.store.save(document, replace=False)
+            except DocumentExists:
+                _LOG.info("Demo document is already in ChromaDB")
+            except Exception:
+                self.model_status = "DEMO_DATA_UNAVAILABLE"
+                _LOG.exception("Demo document seeding failed")
+                return
+            else:
+                _LOG.info("Demo document seeded in ChromaDB")
+
+        self.model_status = "READY"
+        _LOG.info("Embedding model ready")
 
 
 class KnowledgeHandler(BaseHTTPRequestHandler):
@@ -353,7 +372,11 @@ def main() -> None:
         Path(schedule) if schedule else None,
         partial(doctor_directory, store),
     )
-    with KnowledgeServer((args.host, args.port), store, os.environ.get("CLINIC_API_KEY", "").strip(), reservation) as server:
+    demo_seed = os.environ.get("CLINIC_DEMO_SEED")
+    with KnowledgeServer(
+        (args.host, args.port), store, os.environ.get("CLINIC_API_KEY", "").strip(), reservation,
+        demo_seed=Path(demo_seed) if demo_seed else None,
+    ) as server:
         _LOG.info("Knowledge Swagger listening at http://%s:%s/docs/knowledge", *server.server_address)
         try:
             server.serve_forever()
