@@ -64,6 +64,16 @@ docker.exe compose up -d --build
 3. `GET /api/v1/knowledge/document` را با `id=business-1001` اجرا کنید تا JSON ذخیره‌شده را ببینید.
 4. برای تمرین ویرایش و حذف، یک کپی از نمونه با `id` و `business_id` برابر `business-test-call` ثبت کنید. در `PUT /api/v1/knowledge/update` کل سند را با همان شناسه و یک توضیح تازه بفرستید. تغییر را با `GET` بررسی کنید. سپس در `DELETE /api/v1/knowledge/delete` فقط `business-test-call` را وارد کنید. `GET` با همین شناسه پس از حذف باید `404` بدهد.
 
+## رزرو نوبت
+
+مسیر `POST /api/v1/reservation/turn` یک نوبت از مکالمه را می‌گیرد. ورودی `message` متن پیاده‌شدهٔ تماس است و `business_id`، `doctor_id`، `date`، `time`، `slot_id` و `patient` را هم می‌توان ساختاریافته فرستاد. بدنهٔ `patient` شامل `full_name` و `mobile` است. در تماس اول `session_id` را حذف کنید و برای تماس‌های بعدی شناسهٔ `X-Reservation-Session` پاسخ را در `session_id` بفرستید.
+
+1. زمان یا پزشک مدنظر را بفرستید. سرویس اولین زمان خالی را پیشنهاد می‌دهد. اگر ساعت درخواستی پر باشد، زمان جایگزین را به صورت متن اعلام می‌کند.
+2. بعد از پذیرش زمان، نام کامل و موبایل بیمار گرفته می‌شود. سپس خلاصهٔ نوبت و درخواست تأیید نهایی به صورت متن برمی‌گردد.
+3. با «خیر»، مکالمه با پاسخ متنی تمام می‌شود. با «بله» در مرحلهٔ تأیید نهایی، `reservation.json` در پاسخ HTTP با `Content-Type: application/json` و `Content-Disposition: attachment` برمی‌گردد. فایل دارای `action: BOOK_APPOINTMENT`، `request_id`، شناسهٔ کسب‌وکار، پزشک، نوبت، تاریخ، ساعت، نام و موبایل بیمار است. سیستم مقصد می‌تواند `request_id` را برای جلوگیری از اجرای تکراری استفاده کند. ثبت نهایی نوبت در سیستم رزرو مقصد انجام می‌شود.
+
+برنامهٔ نوبت‌دهی را از سیستم نوبت‌دهی خودتان در قالب `examples/appointment-slots.example.json` فراهم کنید. با `docker compose`، فایل را در `reservation-config/slots.json` قرار دهید و در `.env` کپی پروژه `CLINIC_RESERVATION_SCHEDULE=/opt/reservation-config/slots.json` را تنظیم کنید. زمان‌ها ISO 8601 با اختلاف زمانی‌اند و `available: false` وقت پر را مشخص می‌کند. فایل نمونه برای تمرین است. برای اجرای مستقیم Python، متغیر `CLINIC_RESERVATION_SCHEDULE` را به مسیر فایل خودتان تنظیم کنید. نشست‌ها در SQLite با مهلت ۲۴ ساعته نگهداری می‌شوند و فایل انتشار فقط حاوی کد، مستندات و دادهٔ نمونه است.
+
 ## قرارداد API پایگاه دانش
 
 | روش | مسیر | ورودی و رفتار |

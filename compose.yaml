@@ -13,6 +13,8 @@ services:
     ports:
       - "8080:8080"
     environment:
+      CLINIC_RESERVATION_DB: /data/reservation/sessions.sqlite3
+      CLINIC_RESERVATION_SCHEDULE: ${CLINIC_RESERVATION_SCHEDULE:-}
       CLINIC_API_KEY: ${CLINIC_API_KEY:-}
       CLINIC_CHROMA_COLLECTION: ${CLINIC_CHROMA_COLLECTION:-clinic_knowledge}
       HF_HUB_OFFLINE: ${HF_HUB_OFFLINE:-0}
@@ -20,6 +22,8 @@ services:
       HF_HUB_DOWNLOAD_TIMEOUT: ${HF_HUB_DOWNLOAD_TIMEOUT:-60}
     volumes:
       - knowledge-data:/data/chroma
+      - reservation-data:/data/reservation
+      - ./reservation-config:/opt/reservation-config:ro
       - model-cache:/home/knowledge/.cache/huggingface
       - ./embedding-model:/opt/embedding-model:ro
     healthcheck:
@@ -31,4 +35,5 @@ services:
 
 volumes:
   knowledge-data:
+  reservation-data:
   model-cache:

@@ -9,6 +9,218 @@
   "tags": [{"name":"جست‌وجوی معنایی Exon"},{"name":"اسناد پایگاه دانش"}],
   "security": [{"BearerAuth":[]},{"ApiKeyAuth":[]},{}],
   "paths": {
+    "/api/v1/reservation/turn": {
+      "post": {
+        "tags": [
+          "رزرو نوبت"
+        ],
+        "operationId": "reservationTurn",
+        "summary": "ادامهٔ مکالمهٔ نوبت‌دهی",
+        "description": "پاسخ تا تأیید نهایی متن است. مقدار X-Reservation-Session از هدر پاسخ قبلی در session_id درخواست بعدی فرستاده می‌شود. پس از تأیید نهایی، فایل JSON درخواست رزرو برمی‌گردد.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "session_id": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{32}$"
+                  },
+                  "message": {
+                    "type": "string",
+                    "maxLength": 2000
+                  },
+                  "business_id": {
+                    "type": "string"
+                  },
+                  "doctor_id": {
+                    "type": "string"
+                  },
+                  "date": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "time": {
+                    "type": "string",
+                    "example": "09:00"
+                  },
+                  "slot_id": {
+                    "type": "string"
+                  },
+                  "patient": {
+                    "type": "object",
+                    "properties": {
+                      "full_name": {
+                        "type": "string"
+                      },
+                      "mobile": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              },
+              "examples": {
+                "first_turn": {
+                  "value": {
+                    "business_id": "business-1001",
+                    "message": "برای ساعت ۹ وقت خالی دارید؟"
+                  }
+                },
+                "next_turn": {
+                  "value": {
+                    "session_id": "0123456789abcdef0123456789abcdef",
+                    "message": "بله"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "متن مکالمه، یا دانلود درخواست رزرو پس از تأیید نهایی.",
+            "headers": {
+              "X-Reservation-Session": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string",
+                  "example": "attachment; filename=\"reservation.json\""
+                }
+              }
+            },
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "شمارهٔ موبایل بیمار را بفرمایید."
+              },
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "action",
+                    "request_id",
+                    "business_id",
+                    "appointment",
+                    "patient"
+                  ],
+                  "properties": {
+                    "action": {
+                      "type": "string",
+                      "enum": [
+                        "BOOK_APPOINTMENT"
+                      ]
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "business_id": {
+                      "type": "string"
+                    },
+                    "appointment": {
+                      "type": "object",
+                      "required": [
+                        "slot_id",
+                        "doctor_id",
+                        "doctor_name",
+                        "start_at",
+                        "date",
+                        "time"
+                      ],
+                      "properties": {
+                        "slot_id": {
+                          "type": "string"
+                        },
+                        "doctor_id": {
+                          "type": "string"
+                        },
+                        "doctor_name": {
+                          "type": "string"
+                        },
+                        "time": {
+                          "type": "string"
+                        },
+                        "start_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "date": {
+                          "type": "string",
+                          "format": "date"
+                        }
+                      }
+                    },
+                    "patient": {
+                      "type": "object",
+                      "required": [
+                        "full_name",
+                        "mobile"
+                      ],
+                      "properties": {
+                        "full_name": {
+                          "type": "string"
+                        },
+                        "mobile": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "درخواست یا شناسهٔ مکالمه نامعتبر است.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "کلید دسترسی معتبر نیست.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "بدنه بیش از حد مجاز است.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "برنامهٔ نوبت‌دهی در دسترس نیست.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/knowledge/query": {
       "post": {
         "tags": ["جست‌وجوی معنایی Exon"],

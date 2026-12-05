@@ -14,6 +14,8 @@ from threading import Thread
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from reservation_flow import ReservationError, ReservationFlow, ScheduleError
+
 from knowledge_query import DEFAULT_RESULT_LIMIT, MAX_QUERY_LENGTH, MAX_RESULT_LIMIT, query_knowledge
 from knowledge_store import (
     DEFAULT_COLLECTION,
@@ -30,6 +32,7 @@ from knowledge_store import (
 _LOG = logging.getLogger(__name__)
 _ASSET_DIR = Path(__file__).resolve().parent / "dashboard" / "swagger"
 _API_PREFIX = "/api/v1/knowledge"
+_RESERVATION_TURN = "/api/v1/reservation/turn"
 _METHODS = "GET, POST, PUT, DELETE, OPTIONS"
 _MODEL_MESSAGES = {
     "MODEL_LOADING": "مدل جست‌وجو در حال آماده‌شدن است. وضعیت را در مسیر /readyz بررسی کنید.",
@@ -47,8 +50,9 @@ _ASSETS = {
 
 
 class KnowledgeServer(ThreadingHTTPServer):
-    def __init__(self, address: tuple[str, int], store: KnowledgeStore, api_key: str) -> None:
+    def __init__(self, address: tuple[str, int], store: KnowledgeStore, api_key: str, reservation: ReservationFlow) -> None:
         self.store = store
+        self.reservation = reservation
         self.api_key = api_key
         self.model_status = "MODEL_LOADING"
         self.openapi = json.loads((_ASSET_DIR / "knowledge.openapi.json").read_text(encoding="utf-8"))
@@ -90,6 +94,7 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", _METHODS)
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Key")
+        self.send_header("Access-Control-Expose-Headers", "X-Reservation-Session, Content-Disposition")
 
     def _send_asset(self, filename: str, content_type: str) -> None:
         body = (_ASSET_DIR / filename).read_bytes()
@@ -202,6 +207,48 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
                 HTTPStatus.SERVICE_UNAVAILABLE,
             )
 
+    def _send_reservation(self, status: HTTPStatus, message: str | dict[str, Any], session_id: str | None = None) -> None:
+        attachment = isinstance(message, dict)
+        content = json.dumps(message, ensure_ascii=False) if attachment else message
+        body = content.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8" if attachment else "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        if session_id:
+            self.send_header("X-Reservation-Session", session_id)
+        if attachment:
+            self.send_header("Content-Disposition", 'attachment; filename="reservation.json"')
+        self._send_cors_headers()
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _handle_reservation(self) -> None:
+        if self.command != "POST":
+            self._send_reservation(HTTPStatus.METHOD_NOT_ALLOWED, "برای این مسیر از POST استفاده کنید.")
+            return
+        if not self._is_authorized():
+            self._send_reservation(HTTPStatus.UNAUTHORIZED, "کلید دسترسی معتبر نیست.")
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0:
+                raise ReservationError("بدنهٔ JSON لازم است.")
+            if length > MAX_DOCUMENT_BYTES:
+                self._send_reservation(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "اندازهٔ بدنه بیش از حد مجاز است.")
+                return
+            body, error = self._read_json_body(length)
+            if body is None:
+                raise ReservationError(error)
+            session_id, message = self.server.reservation.turn(body)
+        except ValueError as exc:
+            self._send_reservation(HTTPStatus.BAD_REQUEST, str(exc))
+            return
+        except ScheduleError as exc:
+            self._send_reservation(HTTPStatus.SERVICE_UNAVAILABLE, str(exc))
+            return
+        self._send_reservation(HTTPStatus.OK, message, session_id)
+
     def _dispatch(self) -> None:
         url = urlsplit(self.path)
         path = url.path.rstrip("/") or "/"
@@ -221,6 +268,9 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
             if path == f"{_API_PREFIX}/openapi.json":
                 self._send_json(self.server.openapi)
                 return
+        if path == _RESERVATION_TURN:
+            self._handle_reservation()
+            return
         if path.startswith(f"{_API_PREFIX}/"):
             if self._is_authorized():
                 self._handle_knowledge(self.command, path[len(_API_PREFIX):], parse_qs(url.query, keep_blank_values=True))
@@ -255,7 +305,12 @@ def main() -> None:
         os.environ.get("CLINIC_CHROMA_COLLECTION") or DEFAULT_COLLECTION,
     )
     logging.basicConfig(level=logging.INFO)
-    with KnowledgeServer((args.host, args.port), store, os.environ.get("CLINIC_API_KEY", "").strip()) as server:
+    schedule = os.environ.get("CLINIC_RESERVATION_SCHEDULE")
+    reservation = ReservationFlow(
+        Path(os.environ.get("CLINIC_RESERVATION_DB") or "reservations.sqlite3"),
+        Path(schedule) if schedule else None,
+    )
+    with KnowledgeServer((args.host, args.port), store, os.environ.get("CLINIC_API_KEY", "").strip(), reservation) as server:
         _LOG.info("Knowledge Swagger listening at http://%s:%s/docs/knowledge", *server.server_address)
         try:
             server.serve_forever()

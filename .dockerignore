@@ -2,6 +2,7 @@
 !Dockerfile
 !requirements-knowledge.txt
 !knowledge_server.py
+!reservation_flow.py
 !knowledge_query.py
 !knowledge_store.py
 !knowledge_assets.py

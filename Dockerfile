@@ -27,8 +27,8 @@ RUN python -m pip install --no-cache-dir --index-url https://pypi.org/simple -r 
     && python -m pip check
 
 RUN useradd --create-home --uid 10001 knowledge \
-    && install -d -o knowledge -g knowledge /data/chroma "$HF_HOME"
-COPY knowledge_server.py knowledge_query.py knowledge_store.py knowledge_text.py knowledge_assets.py ./
+    && install -d -o knowledge -g knowledge /data/chroma /data/reservation "$HF_HOME"
+COPY knowledge_server.py knowledge_query.py knowledge_store.py knowledge_text.py knowledge_assets.py reservation_flow.py ./
 COPY dashboard/swagger/ dashboard/swagger/
 COPY examples/ examples/
 

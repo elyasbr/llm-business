@@ -33,3 +33,5 @@ __pycache__/
 wheelhouse/*.whl
 
 embedding-model/
+
+reservation-config/

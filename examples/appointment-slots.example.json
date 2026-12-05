@@ -1,0 +1,18 @@
+[
+  {
+    "slot_id": "mehr-demo-0900",
+    "business_id": "business-1001",
+    "doctor_id": "person-501",
+    "doctor_name": "دکتر علی محمدی",
+    "start_at": "2030-01-02T09:00:00+03:30",
+    "available": false
+  },
+  {
+    "slot_id": "mehr-demo-1030",
+    "business_id": "business-1001",
+    "doctor_id": "person-501",
+    "doctor_name": "دکتر علی محمدی",
+    "start_at": "2030-01-02T10:30:00+03:30",
+    "available": true
+  }
+]
