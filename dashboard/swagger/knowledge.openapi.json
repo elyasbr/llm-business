@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "API پایگاه دانش معنایی کلینیک",
-    "version": "2.4.0",
+    "version": "2.5.0",
     "description": "سند JSON همراه Embedding در **ChromaDB** ذخیره می‌شود. **Knowledge Query** سؤال Exon را می‌گیرد و اطلاعات مرتبط و Action پیشنهادی را برمی‌گرداند. نمونهٔ کلینیک تخصصی مهر برای ثبت و آزمایش آماده است. وضعیت مدل را قبل از ثبت در [/readyz](/readyz) بررسی کنید."
   },
   "servers": [{"url":"/","description":"سرور فعلی"}],
@@ -16,7 +16,7 @@
         ],
         "operationId": "reservationTurn",
         "summary": "ادامهٔ مکالمهٔ نوبت‌دهی",
-        "description": "مکالمه را با message یا با آبجکت‌های appointment و patient آغاز کنید. بعد از دریافت پیشنهاد، مقدار X-Reservation-Session را در session_id بفرستید. برای تأیید یا رد، confirmed می‌تواند true یا false باشد. خروجی‌های عادی فقط action برابر TEXT و message دارند. تأیید نهایی فایل BOOK_APPOINTMENT را با message و json برمی‌گرداند.",
+        "description": "مکالمه را با message یا با آبجکت‌های appointment و patient آغاز کنید. بعد از دریافت پیشنهاد، مقدار X-Reservation-Session را در session_id بفرستید. برای تأیید یا رد، confirmed می‌تواند true یا false باشد. خروجی‌های عادی فقط action برابر TEXT و message دارند. تأیید نهایی فایل BOOK_APPOINTMENT را با message و json برمی‌گرداند. در خروجی BOOK_APPOINTMENT، فیلد json آرایهٔ رزرو و patient و request_id فیلدهای سطح پاسخ‌اند.",
         "requestBody": {
           "required": true,
           "content": {
@@ -112,23 +112,37 @@
                     "value": {
                       "action": "BOOK_APPOINTMENT",
                       "message": "ممنون، درخواست نوبت‌تون برای ثبت نهایی آماده‌ست.",
-                      "json": {
-                        "request_id": "0123456789abcdef0123456789abcdef",
-                        "business_id": "business-1001",
-                        "appointment": {
-                          "slot_id": "mehr-demo-1030",
-                          "doctor_id": "person-501",
-                          "doctor_name": "دکتر علی محمدی",
-                          "start_at": "2030-01-02T10:30:00+03:30",
+                      "request_id": "0123456789abcdef0123456789abcdef",
+                      "patient": {
+                        "full_name": "بیمار آزمایشی",
+                        "national_id": "0012345679",
+                        "mobile": "+989123456789"
+                      },
+                      "json": [
+                        {
+                          "businessId": "business-1001",
                           "date": "2030-01-02",
-                          "time": "10:30"
-                        },
-                        "patient": {
-                          "full_name": "بیمار آزمایشی",
-                          "national_id": "0012345679",
-                          "mobile": "+989123456789"
+                          "timeTemplate": {
+                            "timeId": "time-mehr-demo-1030",
+                            "time": 1030
+                          },
+                          "reserve": {
+                            "branchStaffId": "branch-staff-mehr-501",
+                            "serviceId": "service-101",
+                            "cost": [
+                              {
+                                "price": "3500000",
+                                "asset": "IRR"
+                              },
+                              {
+                                "price": "110",
+                                "asset": "USD"
+                              }
+                            ],
+                            "useVoucher": false
+                          }
                         }
-                      }
+                      ]
                     }
                   }
                 }
@@ -185,7 +199,7 @@
         ],
         "operationId": "queryKnowledge",
         "summary": "Knowledge Query | جست‌وجوی اطلاعات و مکالمهٔ نوبت‌دهی",
-        "description": "مسیر Exon برای جست‌وجو و رزرو. نتیجهٔ عادی action برابر TEXT و فقط message دارد. برای جست‌وجوی دقیق پزشک و پرسیدن وقت او، X-Reservation-Session را در session_id درخواست بعدی بفرستید. نام پزشک و شناسهٔ او در همان مکالمه حفظ می‌شوند. پس از تأیید نهایی، فایل رزرو با action برابر BOOK_APPOINTMENT و فیلدهای message و json برمی‌گردد. در Swagger نمونه‌های ۱ تا ۷ را به‌ترتیب اجرا کنید. شناسهٔ نمونه در همین تب از هدر آخرین پاسخ مکالمه جایگزین می‌شود. برای درخواست ساختاریافته، appointment و patient یا confirmed را می‌توان بدون query فرستاد.",
+        "description": "مسیر Exon برای جست‌وجو و رزرو. نتیجهٔ عادی action برابر TEXT و فقط message دارد. برای جست‌وجوی دقیق پزشک و پرسیدن وقت او، X-Reservation-Session را در session_id درخواست بعدی بفرستید. نام پزشک و شناسهٔ او در همان مکالمه حفظ می‌شوند. پس از تأیید نهایی، فایل رزرو با action برابر BOOK_APPOINTMENT و فیلدهای message و json برمی‌گردد. در Swagger نمونه‌های ۱ تا ۷ را به‌ترتیب اجرا کنید. شناسهٔ نمونه در همین تب از هدر آخرین پاسخ مکالمه جایگزین می‌شود. برای درخواست ساختاریافته، appointment و patient یا confirmed را می‌توان بدون query فرستاد. در خروجی BOOK_APPOINTMENT، فیلد json آرایهٔ رزرو و patient و request_id فیلدهای سطح پاسخ‌اند.",
         "requestBody": {
           "required": true,
           "content": {
@@ -405,23 +419,37 @@
                     "value": {
                       "action": "BOOK_APPOINTMENT",
                       "message": "ممنون، درخواست نوبت‌تون برای ثبت نهایی آماده‌ست.",
-                      "json": {
-                        "request_id": "0123456789abcdef0123456789abcdef",
-                        "business_id": "business-1001",
-                        "appointment": {
-                          "slot_id": "mehr-demo-1030",
-                          "doctor_id": "person-501",
-                          "doctor_name": "دکتر علی محمدی",
-                          "start_at": "2030-01-02T10:30:00+03:30",
+                      "request_id": "0123456789abcdef0123456789abcdef",
+                      "patient": {
+                        "full_name": "بیمار آزمایشی",
+                        "national_id": "0012345679",
+                        "mobile": "+989123456789"
+                      },
+                      "json": [
+                        {
+                          "businessId": "business-1001",
                           "date": "2030-01-02",
-                          "time": "10:30"
-                        },
-                        "patient": {
-                          "full_name": "بیمار آزمایشی",
-                          "national_id": "0012345679",
-                          "mobile": "+989123456789"
+                          "timeTemplate": {
+                            "timeId": "time-mehr-demo-1030",
+                            "time": 1030
+                          },
+                          "reserve": {
+                            "branchStaffId": "branch-staff-mehr-501",
+                            "serviceId": "service-101",
+                            "cost": [
+                              {
+                                "price": "3500000",
+                                "asset": "IRR"
+                              },
+                              {
+                                "price": "110",
+                                "asset": "USD"
+                              }
+                            ],
+                            "useVoucher": false
+                          }
                         }
-                      }
+                      ]
                     }
                   },
                   "doctor": {
@@ -663,6 +691,8 @@
         "required": [
           "action",
           "message",
+          "request_id",
+          "patient",
           "json"
         ],
         "properties": {
@@ -676,79 +706,125 @@
             "type": "string"
           },
           "json": {
-            "$ref": "#/components/schemas/ReservationRequest"
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/ReservationStrategy"
+            },
+            "description": "آرایهٔ رزرو برای سامانهٔ مقصد. این مکالمه یک نوبت را تأیید می‌کند."
+          },
+          "request_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "description": "شناسهٔ ثابت برای تشخیص تکرار همین درخواست."
+          },
+          "patient": {
+            "$ref": "#/components/schemas/ReservationPatient"
           }
         }
       },
-      "ReservationRequest": {
+      "ReservationStrategy": {
         "type": "object",
+        "additionalProperties": false,
         "required": [
-          "request_id",
-          "business_id",
-          "appointment",
-          "patient"
+          "businessId",
+          "date",
+          "timeTemplate",
+          "reserve"
         ],
         "properties": {
-          "request_id": {
-            "type": "string"
+          "businessId": {
+            "type": "string",
+            "minLength": 1
           },
-          "business_id": {
-            "type": "string"
+          "date": {
+            "type": "string",
+            "format": "date"
           },
-          "appointment": {
+          "timeTemplate": {
             "type": "object",
+            "additionalProperties": false,
             "required": [
-              "slot_id",
-              "doctor_id",
-              "doctor_name",
-              "start_at",
-              "date",
+              "timeId",
               "time"
             ],
             "properties": {
-              "slot_id": {
-                "type": "string"
-              },
-              "doctor_id": {
-                "type": "string"
-              },
-              "doctor_name": {
-                "type": "string"
+              "timeId": {
+                "type": "string",
+                "minLength": 1
               },
               "time": {
-                "type": "string"
-              },
-              "start_at": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "date": {
-                "type": "string",
-                "format": "date"
+                "type": "number",
+                "description": "مقدار عددی ثبت‌شده در برنامهٔ نوبت‌دهی؛ در نمونه ساعت ۱۰:۳۰ با مقدار 1030 نشان داده شده است."
               }
             }
           },
-          "patient": {
+          "reserve": {
             "type": "object",
+            "additionalProperties": false,
             "required": [
-              "full_name",
-              "national_id",
-              "mobile"
+              "branchStaffId",
+              "serviceId",
+              "cost",
+              "useVoucher"
             ],
             "properties": {
-              "full_name": {
-                "type": "string"
-              },
-              "mobile": {
-                "type": "string"
-              },
-              "national_id": {
+              "branchStaffId": {
                 "type": "string",
-                "pattern": "^[0-9]{10}$"
+                "minLength": 1
+              },
+              "serviceId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "cost": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "price",
+                    "asset"
+                  ],
+                  "properties": {
+                    "price": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "asset": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              },
+              "useVoucher": {
+                "type": "boolean"
               }
             }
           }
         }
+      },
+      "ReservationPatient": {
+        "type": "object",
+        "required": [
+          "full_name",
+          "national_id",
+          "mobile"
+        ],
+        "properties": {
+          "full_name": {
+            "type": "string"
+          },
+          "mobile": {
+            "type": "string"
+          },
+          "national_id": {
+            "type": "string",
+            "pattern": "^[0-9]{10}$"
+          }
+        },
+        "additionalProperties": false
       },
       "ReservationTurnRequest": {
         "type": "object",

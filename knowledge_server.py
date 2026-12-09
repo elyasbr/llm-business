@@ -279,7 +279,7 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
         self._send_json({
             "action": "BOOK_APPOINTMENT",
             "message": "ممنون، درخواست نوبت‌تون برای ثبت نهایی آماده‌ست.",
-            "json": message,
+            **message,
         }, status, headers=headers)
 
     def _handle_reservation(self) -> None:

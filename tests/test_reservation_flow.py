@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from reservation_flow import ReservationError, ReservationFlow
+from reservation_flow import ReservationError, ReservationFlow, ScheduleError
 
 
 BUSINESS = "business-1001"
@@ -30,6 +30,11 @@ class ReservationTests(unittest.TestCase):
         return {
             "slot_id": slot_id, "business_id": BUSINESS, "doctor_id": doctor_id, "doctor_name": name,
             "start_at": f"{DAY}T{hour}:00+03:30", "available": available,
+            "strategy": {
+                "timeTemplate": {"timeId": f"time-{slot_id}", "time": int(hour.replace(":", ""))},
+                "reserve": {"branchStaffId": f"branch-{doctor_id}", "serviceId": f"service-{doctor_id}",
+                            "cost": [{"price": "12000.00", "asset": "IRR"}], "useVoucher": False},
+            },
         }
 
     def write_schedule(self):
@@ -51,9 +56,15 @@ class ReservationTests(unittest.TestCase):
 
         _, payload = self.flow.turn({"session_id": session, "confirmed": True})
         self.assertEqual(payload["request_id"], session)
-        self.assertEqual(payload["business_id"], BUSINESS)
-        self.assertEqual(payload["appointment"]["doctor_id"], DOCTOR)
-        self.assertEqual(payload["appointment"]["time"], "10:30")
+        self.assertEqual(payload["json"], [{
+            "businessId": BUSINESS,
+            "date": DAY,
+            "timeTemplate": {"timeId": "time-mh-1030", "time": 1030},
+            "reserve": {
+                "branchStaffId": "branch-person-501", "serviceId": "service-person-501",
+                "cost": [{"price": "12000.00", "asset": "IRR"}], "useVoucher": False,
+            },
+        }])
         self.assertEqual(payload["patient"], {**PATIENT, "mobile": "+989123456789"})
         self.assertEqual(self.flow.turn({"session_id": session, "confirmed": True})[1], payload)
 
@@ -90,6 +101,50 @@ class ReservationTests(unittest.TestCase):
         self.assertIsInstance(reply, str)
         self.assertIn("اون وقت دیگه خالی نیست", reply)
 
+    def test_changed_price_requires_a_new_confirmation(self):
+        session, _ = self.start()
+        self.slots[-1]["strategy"]["reserve"]["cost"][0]["price"] = "19000"
+        self.write_schedule()
+        _, reply = self.flow.turn({"session_id": session, "confirmed": True})
+        self.assertIn("جزئیات اون نوبت عوض شده", reply)
+        _, offer = self.flow.turn({"session_id": session, "appointment": self.selection()})
+        self.assertIsInstance(offer, str)
+        _, payload = self.flow.turn({"session_id": session, "confirmed": True})
+        self.assertEqual(payload["json"][0]["reserve"]["cost"][0]["price"], "19000")
+
+    def test_legacy_slot_without_required_destination_metadata_cannot_book(self):
+        self.slots[-1].pop("strategy")
+        self.write_schedule()
+        session, reply = self.start()
+        self.assertIn("اطلاعات ثبت این نوبت کامل نیست", reply)
+        self.assertIsInstance(self.flow.turn({"session_id": session, "confirmed": True})[1], str)
+
+    def test_destination_time_number_and_voucher_come_from_the_selected_slot(self):
+        strategy = self.slots[-1]["strategy"]
+        strategy["timeTemplate"]["time"] = 42.5
+        strategy["reserve"]["useVoucher"] = True
+        strategy["reserve"]["cost"].append({"price": "100", "asset": "USD"})
+        self.write_schedule()
+        session, _ = self.start()
+        _, payload = self.flow.turn({"session_id": session, "confirmed": True})
+        self.assertEqual(payload["json"], [{"businessId": BUSINESS, "date": DAY, **strategy}])
+
+    def test_invalid_destination_types_are_rejected(self):
+        strategy = self.slots[-1]["strategy"]
+        for field, invalid_values in {
+            "time": [True, float("nan"), "1030"], "useVoucher": ["true", 1], "price": [12000, ""],
+        }.items():
+            for value in invalid_values:
+                with self.subTest(field=field, value=value):
+                    node = (strategy["timeTemplate"] if field == "time" else
+                            strategy["reserve"] if field == "useVoucher" else strategy["reserve"]["cost"][0])
+                    previous = node[field]
+                    node[field] = value
+                    self.write_schedule()
+                    with self.assertRaises(ScheduleError):
+                        self.start()
+                    node[field] = previous
+
     def test_invalid_or_conflicting_structured_fields(self):
         session, _ = self.start()
         for body in (
@@ -117,7 +172,7 @@ class ReservationTests(unittest.TestCase):
         ):
             self.assertIn(expected, self.flow.turn({"session_id": session, "message": message})[1])
         _, payload = self.flow.turn({"session_id": session, "message": "بله لطفاً"})
-        self.assertEqual(payload["appointment"]["doctor_id"], DOCTOR)
+        self.assertEqual(payload["json"][0]["reserve"]["branchStaffId"], f"branch-{DOCTOR}")
 
 
 if __name__ == "__main__":

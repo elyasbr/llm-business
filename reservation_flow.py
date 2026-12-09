@@ -11,6 +11,7 @@ from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
@@ -65,6 +66,7 @@ class Slot:
     doctor_name: str
     start_at: datetime
     available: bool
+    strategy: dict[str, Any] | None
 
     @property
     def label(self) -> str:
@@ -102,7 +104,8 @@ class ReservationFlow:
                 if starts.utcoffset() is None or fields[0] in seen or type(row.get("available", True)) is not bool:
                     raise ValueError("invalid or duplicate slot")
                 seen.add(fields[0])
-                slots.append(Slot(*fields, starts, row.get("available", True)))
+                strategy = _booking_strategy(row["strategy"]) if "strategy" in row else None
+                slots.append(Slot(*fields, starts, row.get("available", True), strategy))
             return sorted(slots, key=lambda slot: slot.start_at)
         except (OSError, ValueError, TypeError, KeyError) as exc:
             raise ScheduleError("ببخشید، الان نمی‌تونم برنامهٔ نوبت‌ها رو ببینم. لطفاً کمی بعد دوباره امتحان کنید.") from exc
@@ -189,7 +192,7 @@ class ReservationFlow:
         text = normalize_persian_text(message)
         stage = state["stage"]
         if stage == "complete":
-            if decision in _YES and not selection and not patient and "national_id" in state["payload"]["patient"]:
+            if decision in _YES and not selection and not patient and "json" in state["payload"]:
                 return state["payload"]
             return "درخواست این نوبت آماده‌ست. اگه نوبت دیگه‌ای می‌خواید، می‌تونید یه گفت‌وگوی تازه شروع کنید."
         if stage == "cancelled" or decision in _NO:
@@ -270,14 +273,18 @@ class ReservationFlow:
         if stage == "name" and not patient.get("full_name") and decision not in _YES and _valid_name(name):
             state["full_name"] = name
 
-        offer = next((slot for slot in slots if _offer_key(slot) == state.get("offer")), None)
+        previous_offer = state.get("offer")
+        offer = next((slot for slot in slots if slot.strategy is not None and _offer_key(slot) == previous_offer), None)
         if stage == "confirm" and decision in _YES and not patient_changed and offer is not None and state.get("national_id"):
-            payload = {"request_id": session_id, "business_id": offer.business_id,
-                       "appointment": {"slot_id": offer.slot_id, "doctor_id": offer.doctor_id,
-                                       "doctor_name": offer.doctor_name, "start_at": offer.start_at.isoformat(),
-                                       "date": offer.start_at.date().isoformat(), "time": offer.start_at.strftime("%H:%M")},
-                       "patient": {"full_name": state["full_name"], "national_id": state["national_id"],
-                                   "mobile": state["mobile"]}}
+            payload = {
+                "request_id": session_id,
+                "patient": {key: state[key] for key in ("full_name", "national_id", "mobile")},
+                "json": [{
+                    "businessId": offer.business_id,
+                    "date": offer.start_at.date().isoformat(),
+                    **offer.strategy,
+                }],
+            }
             state.clear()
             state.update(stage="complete", payload=payload)
             return payload
@@ -300,6 +307,8 @@ class ReservationFlow:
             state.pop("offer", None)
             state.pop("slot_id", None)
             state["stage"] = "search"
+            if previous_offer and any(slot.slot_id == previous_offer[0] for slot in slots):
+                return "جزئیات اون نوبت عوض شده. لطفاً ساعت دلخواهتون رو دوباره بگید."
             return "متأسفم، اون وقت دیگه خالی نیست. چه روز یا ساعت دیگه‌ای براتون مناسبه؟"
 
         relevant = [slot for slot in slots if (not state.get("business_id") or slot.business_id == state["business_id"])
@@ -308,6 +317,9 @@ class ReservationFlow:
                     and (not state.get("date") or slot.start_at.date().isoformat() == state["date"])]
         if len({slot.business_id for slot in relevant}) > 1:
             return "برای کدوم درمانگاه وقت می‌خواید؟ لطفاً شناسهٔ درمانگاه رو بگید."
+        bookable = [slot for slot in relevant if slot.strategy is not None]
+        if relevant and not bookable:
+            return "ببخشید، الان اطلاعات ثبت این نوبت کامل نیست. لطفاً با پذیرش تماس بگیرید."
         requested = state.get("time")
         doctor = state.get("doctor_name") or directory.get((state.get("business_id"), state.get("doctor_id")))
         if not relevant:
@@ -319,8 +331,8 @@ class ReservationFlow:
             if doctor:
                 return f"متأسفم، برای اون زمان با {doctor} وقت خالی نداریم. چه روز یا ساعت دیگه‌ای براتون مناسبه؟"
             return "متأسفم، برای زمانی که گفتید وقت خالی نداریم. یه روز یا ساعت دیگه براتون مناسبه؟"
-        exact = next((slot for slot in relevant if slot.start_at.strftime("%H:%M") == requested), None)
-        offer = exact or relevant[0]
+        exact = next((slot for slot in bookable if slot.start_at.strftime("%H:%M") == requested), None)
+        offer = exact or bookable[0]
         state.update(stage="offer", offer=_offer_key(offer), doctor_id=offer.doctor_id,
                      doctor_name=offer.doctor_name, business_id=offer.business_id)
         prefix = ""
@@ -340,8 +352,36 @@ def _confirmation_prompt(offer: Slot, name: str) -> str:
     return f"برای {name}، {offer.label} وقت داریم. همین وقت رو رزرو کنم؟"
 
 
-def _offer_key(slot: Slot) -> list[str]:
-    return [slot.slot_id, slot.business_id, slot.doctor_id, slot.doctor_name, slot.start_at.isoformat()]
+def _offer_key(slot: Slot) -> list[Any]:
+    return [slot.slot_id, slot.business_id, slot.doctor_id, slot.doctor_name, slot.start_at.isoformat(), slot.strategy]
+
+
+def _required_string(data: dict[str, Any], key: str) -> str:
+    value = data[key]
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{key} must be a non-empty string")
+    return value
+
+
+def _booking_strategy(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict) or not isinstance(value.get("timeTemplate"), dict) or not isinstance(value.get("reserve"), dict):
+        raise ValueError("strategy must have timeTemplate and reserve objects")
+    time_template, reserve = value["timeTemplate"], value["reserve"]
+    time = time_template["time"]
+    if type(time) not in (int, float) or (type(time) is float and not isfinite(time)):
+        raise ValueError("timeTemplate.time must be a finite number")
+    use_voucher, costs = reserve["useVoucher"], reserve["cost"]
+    if type(use_voucher) is not bool or not isinstance(costs, list) or not all(isinstance(item, dict) for item in costs):
+        raise ValueError("reserve must have a cost array and a boolean useVoucher")
+    return {
+        "timeTemplate": {"timeId": _required_string(time_template, "timeId"), "time": time},
+        "reserve": {
+            "branchStaffId": _required_string(reserve, "branchStaffId"),
+            "serviceId": _required_string(reserve, "serviceId"),
+            "cost": [{"price": _required_string(item, "price"), "asset": _required_string(item, "asset")} for item in costs],
+            "useVoucher": use_voucher,
+        },
+    }
 
 
 def _valid_name(value: str) -> bool:

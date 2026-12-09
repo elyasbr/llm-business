@@ -5,7 +5,28 @@
     "doctor_id": "person-501",
     "doctor_name": "دکتر علی محمدی",
     "start_at": "2030-01-02T09:00:00+03:30",
-    "available": false
+    "available": false,
+    "strategy": {
+      "timeTemplate": {
+        "timeId": "time-mehr-demo-0900",
+        "time": 900
+      },
+      "reserve": {
+        "branchStaffId": "branch-staff-mehr-501",
+        "serviceId": "service-101",
+        "cost": [
+          {
+            "price": "3500000",
+            "asset": "IRR"
+          },
+          {
+            "price": "110",
+            "asset": "USD"
+          }
+        ],
+        "useVoucher": false
+      }
+    }
   },
   {
     "slot_id": "mehr-ahmadi-demo-1000",
@@ -13,7 +34,28 @@
     "doctor_id": "person-502",
     "doctor_name": "دکتر سارا احمدی",
     "start_at": "2030-01-02T10:00:00+03:30",
-    "available": true
+    "available": true,
+    "strategy": {
+      "timeTemplate": {
+        "timeId": "time-mehr-ahmadi-demo-1000",
+        "time": 1000
+      },
+      "reserve": {
+        "branchStaffId": "branch-staff-mehr-502",
+        "serviceId": "service-103",
+        "cost": [
+          {
+            "price": "2800000",
+            "asset": "IRR"
+          },
+          {
+            "price": "90",
+            "asset": "USD"
+          }
+        ],
+        "useVoucher": false
+      }
+    }
   },
   {
     "slot_id": "mehr-demo-1030",
@@ -21,6 +63,27 @@
     "doctor_id": "person-501",
     "doctor_name": "دکتر علی محمدی",
     "start_at": "2030-01-02T10:30:00+03:30",
-    "available": true
+    "available": true,
+    "strategy": {
+      "timeTemplate": {
+        "timeId": "time-mehr-demo-1030",
+        "time": 1030
+      },
+      "reserve": {
+        "branchStaffId": "branch-staff-mehr-501",
+        "serviceId": "service-101",
+        "cost": [
+          {
+            "price": "3500000",
+            "asset": "IRR"
+          },
+          {
+            "price": "110",
+            "asset": "USD"
+          }
+        ],
+        "useVoucher": false
+      }
+    }
   }
 ]
