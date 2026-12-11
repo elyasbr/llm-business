@@ -3,6 +3,7 @@
 !requirements-knowledge.txt
 !knowledge_server.py
 !reservation_flow.py
+!patient_store.py
 !knowledge_query.py
 !knowledge_store.py
 !knowledge_assets.py

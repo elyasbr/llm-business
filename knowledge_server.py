@@ -36,6 +36,7 @@ from knowledge_store import (
     document_id,
     embedding_model,
 )
+from patient_store import InvalidPatient, PatientConflict, PatientStore
 from reservation_flow import ReservationConflict, ReservationError, ReservationFlow, ScheduleError, is_reservation_inquiry
 
 
@@ -44,6 +45,7 @@ _ASSET_DIR = Path(__file__).resolve().parent / "dashboard" / "swagger"
 _API_PREFIX = "/api/v1/knowledge"
 _RESERVATION_TURN = "/api/v1/reservation/turn"
 _RESERVATION_BOOKINGS = "/api/v1/reservation/bookings"
+_PATIENTS_PATH = "/api/v1/patients"
 _METHODS = "GET, POST, PUT, DELETE, OPTIONS"
 _MODEL_MESSAGES = {
     "MODEL_LOADING": "مدل جست‌وجو در حال آماده‌شدن است. وضعیت را در مسیر /readyz بررسی کنید.",
@@ -64,9 +66,11 @@ _ASSETS = {
 class KnowledgeServer(ThreadingHTTPServer):
     def __init__(
         self, address: tuple[str, int], store: KnowledgeStore, api_key: str, reservation: ReservationFlow,
-        demo_seed: Path | None = None,
+        demo_seed: Path | None = None, patients: PatientStore | None = None, patient_api_key: str = "",
     ) -> None:
         self.store = store
+        self.patients = patients
+        self.patient_api_key = patient_api_key
         self.demo_seed = demo_seed
         self.reservation = reservation
         self.api_key = api_key
@@ -127,7 +131,7 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
     def _send_cors_headers(self) -> None:
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", _METHODS)
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Key")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Key, X-Patient-API-Key")
         self.send_header("Access-Control-Expose-Headers", "X-Reservation-Session, Content-Disposition")
 
     def _send_asset(self, filename: str, content_type: str) -> None:
@@ -332,6 +336,52 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
             return
         self._send_reservation(HTTPStatus.OK, message, session_id)
 
+    def _handle_patients(self, path: str) -> None:
+        store = self.server.patients
+        if store is None:
+            self._send_json({"message": "بخش پروندهٔ بیماران هنوز فعال نشده."}, HTTPStatus.SERVICE_UNAVAILABLE)
+            return
+        supplied_key = self.headers.get("X-Patient-API-Key", "")
+        if not hmac.compare_digest(supplied_key.encode("utf-8"), self.server.patient_api_key.encode("utf-8")):
+            self._send_json({"message": "کلید دسترسی به پروندهٔ بیماران معتبر نیست."}, HTTPStatus.UNAUTHORIZED)
+            return
+        try:
+            if self.command == "POST" and path == _PATIENTS_PATH:
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                except ValueError as exc:
+                    raise InvalidPatient("اندازهٔ درخواست معتبر نیست.") from exc
+                if length <= 0:
+                    raise InvalidPatient("مشخصات بیمار رو در بدنهٔ JSON بفرستید.")
+                if length > MAX_DOCUMENT_BYTES:
+                    self._send_json({"message": "اندازهٔ درخواست بیش از حد مجازه."}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+                    return
+                body, error = self._read_json_body(length)
+                if body is None:
+                    raise InvalidPatient(error)
+                patient_id, created = store.save(body)
+                self._send_json(
+                    {"patient_id": patient_id}, HTTPStatus.CREATED if created else HTTPStatus.OK,
+                    headers={"Location": f"{_PATIENTS_PATH}/{patient_id}"},
+                )
+                return
+            if self.command == "GET" and path.startswith(f"{_PATIENTS_PATH}/"):
+                patient_id = path.removeprefix(f"{_PATIENTS_PATH}/")
+                record = store.get(patient_id)
+                if record is None:
+                    self._send_json({"message": "پروندهٔ بیمار پیدا نشد."}, HTTPStatus.NOT_FOUND)
+                    return
+                self._send_json(record)
+                return
+            self._send_json({"message": "این روش برای مسیر پروندهٔ بیمار پشتیبانی نمی‌شه."}, HTTPStatus.METHOD_NOT_ALLOWED)
+        except InvalidPatient as exc:
+            self._send_json({"message": str(exc)}, HTTPStatus.BAD_REQUEST)
+        except PatientConflict as exc:
+            self._send_json({"message": str(exc)}, HTTPStatus.CONFLICT)
+        except sqlite3.Error:
+            _LOG.exception("Patient database operation failed")
+            self._send_json({"message": "الان دسترسی به پروندهٔ بیماران ممکن نیست."}, HTTPStatus.SERVICE_UNAVAILABLE)
+
     def _dispatch(self) -> None:
         url = urlsplit(self.path)
         path = url.path.rstrip("/") or "/"
@@ -351,6 +401,9 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
             if path == f"{_API_PREFIX}/openapi.json":
                 self._send_json(self.server.openapi)
                 return
+        if path == _PATIENTS_PATH or path.startswith(f"{_PATIENTS_PATH}/"):
+            self._handle_patients(path)
+            return
         if path in {_RESERVATION_TURN, _RESERVATION_BOOKINGS}:
             self._handle_reservation(path)
             return
@@ -395,9 +448,11 @@ def main() -> None:
         partial(doctor_directory, store),
     )
     demo_seed = os.environ.get("CLINIC_DEMO_SEED")
+    patient_key = os.environ.get("CLINIC_PATIENT_API_KEY", "").strip()
+    patients = PatientStore(Path(os.environ.get("CLINIC_PATIENT_DB") or "patients.sqlite3")) if patient_key else None
     with KnowledgeServer(
         (args.host, args.port), store, os.environ.get("CLINIC_API_KEY", "").strip(), reservation,
-        demo_seed=Path(demo_seed) if demo_seed else None,
+        demo_seed=Path(demo_seed) if demo_seed else None, patients=patients, patient_api_key=patient_key,
     ) as server:
         _LOG.info("Knowledge Swagger listening at http://%s:%s/docs/knowledge", *server.server_address)
         try:

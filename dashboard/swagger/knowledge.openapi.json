@@ -2,13 +2,182 @@
   "openapi": "3.0.3",
   "info": {
     "title": "API پایگاه دانش معنایی کلینیک",
-    "version": "2.6.1",
+    "version": "2.7.0",
     "description": "سند JSON همراه Embedding در **ChromaDB** ذخیره می‌شود. **Knowledge Query** سؤال Exon را می‌گیرد و اطلاعات مرتبط و Action پیشنهادی را برمی‌گرداند. نمونهٔ کلینیک تخصصی مهر برای ثبت و آزمایش آماده است. وضعیت مدل را قبل از ثبت در [/readyz](/readyz) بررسی کنید."
   },
   "servers": [{"url":"/","description":"سرور فعلی"}],
   "tags": [{"name":"جست‌وجوی معنایی Exon"},{"name":"اسناد پایگاه دانش"}],
   "security": [{"BearerAuth":[]},{"ApiKeyAuth":[]},{}],
   "paths": {
+    "/api/v1/patients": {
+      "post": {
+        "tags": [
+          "پروندهٔ بیماران"
+        ],
+        "operationId": "registerPatient",
+        "summary": "ثبت مشخصات بیمار پیش از رزرو",
+        "description": "مشخصات در پایگاه مستقل پروندهٔ بیماران ذخیره می‌شود. شناسهٔ خروجی را برای بازخوانی پرونده استفاده کنید.",
+        "security": [
+          {
+            "PatientApiKeyAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatientInput"
+              },
+              "example": {
+                "full_name": "بیمار آزمایشی",
+                "national_id": "0012345679",
+                "mobile": "09123456789"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "پروندهٔ بیمار ایجاد شد.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientIdentifier"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "همین پرونده قبلاً ثبت شده است.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientIdentifier"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "ورودی نامعتبر است.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "کلید بخش پرونده معتبر نیست.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "این کد ملی با اطلاعات متفاوت قبلاً ثبت شده است.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "بدنه بیش از حد مجاز است.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "پروندهٔ بیماران فعال نیست یا در دسترس نیست.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/patients/{patient_id}": {
+      "get": {
+        "tags": [
+          "پروندهٔ بیماران"
+        ],
+        "operationId": "getPatient",
+        "summary": "مشاهدهٔ پروندهٔ ثبت‌شده",
+        "description": "patient_id را از خروجی ثبت مشخصات وارد کنید.",
+        "security": [
+          {
+            "PatientApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PatientId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "مشخصات ذخیره‌شدهٔ بیمار.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientProfile"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "کلید بخش پرونده معتبر نیست.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "پروندهٔ بیمار پیدا نشد.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "پروندهٔ بیماران فعال نیست یا در دسترس نیست.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/reservation/turn": {
       "post": {
         "tags": [
@@ -786,6 +955,12 @@
   },
   "components": {
     "securitySchemes": {
+      "PatientApiKeyAuth": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Patient-API-Key",
+        "description": "کلید مستقل پروندهٔ بیماران. کلید دموی محلی clinic-patient-demo-key است."
+      },
       "BearerAuth": {
         "type": "http",
         "scheme": "bearer",
@@ -799,6 +974,88 @@
       }
     },
     "schemas": {
+      "PatientInput": {
+        "type": "object",
+        "required": [
+          "full_name",
+          "national_id",
+          "mobile"
+        ],
+        "properties": {
+          "full_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "example": "بیمار آزمایشی"
+          },
+          "national_id": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 10,
+            "example": "0012345679"
+          },
+          "mobile": {
+            "type": "string",
+            "example": "09123456789"
+          }
+        }
+      },
+      "PatientId": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{32}$"
+      },
+      "PatientIdentifier": {
+        "type": "object",
+        "required": [
+          "patient_id"
+        ],
+        "properties": {
+          "patient_id": {
+            "$ref": "#/components/schemas/PatientId"
+          }
+        }
+      },
+      "PatientProfile": {
+        "type": "object",
+        "required": [
+          "patient_id",
+          "full_name",
+          "national_id",
+          "mobile"
+        ],
+        "properties": {
+          "patient_id": {
+            "$ref": "#/components/schemas/PatientId"
+          },
+          "full_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "example": "بیمار آزمایشی"
+          },
+          "national_id": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 10,
+            "example": "0012345679"
+          },
+          "mobile": {
+            "type": "string",
+            "example": "09123456789"
+          }
+        }
+      },
+      "PatientError": {
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        }
+      },
       "TextResponse": {
         "type": "object",
         "additionalProperties": false,

@@ -23,6 +23,8 @@ services:
       - "8080:8080"
     environment:
       CLINIC_RESERVATION_DB: /data/reservation/sessions.sqlite3
+      CLINIC_PATIENT_DB: /data/patients/patients.sqlite3
+      CLINIC_PATIENT_API_KEY: ${CLINIC_PATIENT_API_KEY:-}
       CLINIC_RESERVATION_SCHEDULE: ${CLINIC_RESERVATION_SCHEDULE:-}
       CLINIC_API_KEY: ${CLINIC_API_KEY:-}
       CLINIC_CHROMA_COLLECTION: ${CLINIC_CHROMA_COLLECTION:-clinic_knowledge}
@@ -32,6 +34,7 @@ services:
     volumes:
       - knowledge-data:/data/chroma
       - reservation-data:/data/reservation
+      - patient-data:/data/patients
       - ./reservation-config:/opt/reservation-config:ro
       - model-cache:/home/knowledge/.cache/huggingface
       - ./embedding-model:/opt/embedding-model:ro
@@ -46,6 +49,8 @@ services:
     environment:
       CLINIC_CHROMA_PATH: /tmp/knowledge-demo/chroma
       CLINIC_RESERVATION_DB: /tmp/knowledge-demo/sessions.sqlite3
+      CLINIC_PATIENT_DB: /tmp/knowledge-demo/patients.sqlite3
+      CLINIC_PATIENT_API_KEY: clinic-patient-demo-key
       CLINIC_RESERVATION_SCHEDULE: /app/examples/appointment-slots.example.json
       CLINIC_DEMO_SEED: /app/examples/mehr-clinic.json
       HF_HUB_OFFLINE: ${HF_HUB_OFFLINE:-0}
@@ -61,4 +66,5 @@ services:
 volumes:
   knowledge-data:
   reservation-data:
+  patient-data:
   model-cache:
