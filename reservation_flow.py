@@ -96,7 +96,7 @@ class Slot:
 class ReservationFlow:
     def __init__(
         self, database: Path, schedule: Path | None,
-        doctor_directory: Callable[[str | None], dict[tuple[str, str], str]] | None = None,
+        doctor_directory: Callable[[str | None], dict[tuple[str, str], tuple[str, tuple[str, ...]]]] | None = None,
     ) -> None:
         self.database = database
         self.schedule = schedule
@@ -305,10 +305,13 @@ class ReservationFlow:
         directory = {(slot.business_id, slot.doctor_id): slot.doctor_name for slot in schedule
                      if scope is None or slot.business_id == scope}
         asking_doctors = bool(_DOCTOR_LIST_INQUIRY.search(text) and not _PRICE_INQUIRY.search(text))
+        specialties = {}
         if self.doctor_directory is not None and (
             asking_doctors or ("doctor_id" not in selection and (waiting_for_doctor or not state.get("doctor_id") or _DOCTOR_TITLE.search(text)))
         ):
-            directory = {**self.doctor_directory(scope), **directory}
+            profiles = self.doctor_directory(scope)
+            specialties = {key: fields[1] for key, fields in profiles.items()}
+            directory = {**{key: fields[0] for key, fields in profiles.items()}, **directory}
 
         if asking_doctors:
             for key in ("doctor_id", "doctor_name", "slot_id", "offer", "list_days", "listed_days"):
@@ -317,10 +320,14 @@ class ReservationFlow:
             state["stage"] = "doctor"
             if scope is None and len({business for business, _ in directory}) > 1:
                 return "حتماً. پزشک‌های کدوم کلینیک رو براتون بگم؟"
-            names = list(dict.fromkeys(directory.values()))
-            if not names:
+            if not directory:
                 return "متأسفم، فهرست پزشک‌های این کلینیک الان در دسترسم نیست."
-            return f"سلام، {'، '.join(names)} در این کلینیک هستن. برای کدوم دکتر نوبت می‌خواید؟"
+            labels = []
+            for key, name in directory.items():
+                fields = "، ".join(specialties.get(key, ()))
+                labels.append(f"{name}، تخصص {fields}" if fields else name)
+            names = "\n".join(dict.fromkeys(labels))
+            return f"سلام، پزشک‌های این کلینیک این‌ها هستن.\n{names}\nبرای کدوم دکتر نوبت می‌خواید؟"
 
         if "doctor_id" not in selection:
             candidates = [(strength, business, doctor, name)

@@ -174,7 +174,7 @@ class ReservationTests(unittest.TestCase):
         self.assertTrue(is_reservation_inquiry("چه پزشک‌هایی دارین؟"))
         self.assertFalse(is_reservation_inquiry("چه دکتری متخصص قلب است؟"))
         session, directory = self.flow.turn({"business_id": BUSINESS, "message": message})
-        self.assertIn("دکتر علی محمدی، دکتر سارا احمدی", directory)
+        self.assertIn("دکتر علی محمدی\nدکتر سارا احمدی", directory)
         self.assertIn("برای کدوم دکتر نوبت می‌خواید؟", directory)
         self.assertNotIn("کریمی", directory)
         with self.assertRaises(ReservationConflict):
@@ -182,6 +182,23 @@ class ReservationTests(unittest.TestCase):
         _, offer = self.flow.turn({"session_id": session, "message": "محمدی"})
         self.assertIn("۱۰:۳۰", offer)
         self.assertIn("دکتر علی محمدی", offer)
+
+    def test_doctor_list_shows_specialties_from_the_matching_business_and_staff(self):
+        def profiles(scope):
+            self.assertEqual(scope, BUSINESS)
+            return {
+                (BUSINESS, DOCTOR): ("دکتر علی محمدی", ("قلب و عروق", "داخلی")),
+                (BUSINESS, "person-502"): ("دکتر سارا احمدی", ("پوست و مو",)),
+                (BUSINESS, "person-503"): ("دکتر امید قاسمی", ()),
+            }
+
+        self.flow.doctor_directory = profiles
+        session, listing = self.flow.turn({"business_id": BUSINESS, "message": "چه دکترهایی دارید؟"})
+        self.assertIn("دکتر علی محمدی، تخصص قلب و عروق، داخلی", listing)
+        self.assertIn("دکتر سارا احمدی، تخصص پوست و مو", listing)
+        self.assertIn("دکتر امید قاسمی\n", listing)
+        _, offer = self.flow.turn({"session_id": session, "message": "احمدی"})
+        self.assertIn("دکتر سارا احمدی", offer)
 
     def test_generic_booking_requests_ask_for_a_doctor(self):
         for message in (

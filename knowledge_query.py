@@ -294,8 +294,9 @@ def _doctors_in_scope(store: KnowledgeStore, scope: str | None) -> Iterator[_Ent
         yield from (entity for entity in _document_entities(document) if entity.kind == "doctor")
 
 
-def doctor_directory(store: KnowledgeStore, scope: str | None) -> dict[tuple[str, str], str]:
-    return {(entity.business["id"], entity.identifier): entity.name for entity in _doctors_in_scope(store, scope)}
+def doctor_directory(store: KnowledgeStore, scope: str | None) -> dict[tuple[str, str], tuple[str, tuple[str, ...]]]:
+    return {(entity.business["id"], entity.identifier): (entity.name, _strings(entity.data.get("specialty")))
+            for entity in _doctors_in_scope(store, scope)}
 
 
 def _exact_doctor_results(store: KnowledgeStore, text: str, scopes: tuple[str, ...] | None) -> list[dict[str, Any]]:
