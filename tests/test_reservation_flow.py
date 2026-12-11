@@ -164,6 +164,25 @@ class ReservationTests(unittest.TestCase):
             with self.subTest(body=body), self.assertRaises(ReservationError):
                 self.flow.turn(body)
 
+    def test_asking_which_doctors_lists_the_scoped_clinic_and_waits_for_selection(self):
+        other = self.slot("other-clinic-slot", "person-503", "دکتر پرهام کریمی", "08:00", available=True)
+        other["business_id"] = "business-other"
+        self.slots.append(other)
+        self.write_schedule()
+        message = "سلام یه نوبت میخواستم چه دکترهایی دارید"
+        self.assertTrue(is_reservation_inquiry(message))
+        self.assertTrue(is_reservation_inquiry("چه پزشک‌هایی دارین؟"))
+        self.assertFalse(is_reservation_inquiry("چه دکتری متخصص قلب است؟"))
+        session, directory = self.flow.turn({"business_id": BUSINESS, "message": message})
+        self.assertIn("دکتر علی محمدی، دکتر سارا احمدی", directory)
+        self.assertIn("برای کدوم دکتر نوبت می‌خواید؟", directory)
+        self.assertNotIn("کریمی", directory)
+        with self.assertRaises(ReservationConflict):
+            self.flow.save_booking(session)
+        _, offer = self.flow.turn({"session_id": session, "message": "محمدی"})
+        self.assertIn("۱۰:۳۰", offer)
+        self.assertIn("دکتر علی محمدی", offer)
+
     def test_generic_booking_requests_ask_for_a_doctor(self):
         for message in (
             "نوبت میخواستم", "من نوبت میخوام", "نوبت می‌خواستم", "می‌خواستم نوبت بگیرم", "وقت ویزیت می خواستم",

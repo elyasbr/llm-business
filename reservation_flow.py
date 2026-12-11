@@ -49,6 +49,10 @@ _DAYS_INQUIRY = re.compile(
     r"\b(?:(?:چه|کدوم|کدام)\s+روز(?:ی|ا|ایی|ها|هایی)?(?:\s+\w+){0,4}\s+(?:وقت|نوبت)"
     r"|روزهای\s+(?:خالی|آزاد)(?:\s+(?:ویزیت|دکتر|نوبت))?)\b"
 )
+_DOCTOR_LIST_INQUIRY = re.compile(
+    r"\b(?:(?:چه|کدوم|کدام)\s+(?:دکتر|پزشک)(?:\s*(?:ها(?:یی)?|ا(?:یی)?)|ان)\b"
+    r"|(?:لیست|فهرست|اسم)\s+(?:دکتر|پزشک)(?:\s*(?:ها(?:یی)?|ا(?:یی)?)|ان)?\b)"
+)
 _PRICE_INQUIRY = re.compile(r"\b(?:قیمت|هزینه|تعرفه)\b")
 _SESSION_TTL = 24 * 60 * 60
 
@@ -68,7 +72,8 @@ class ScheduleError(RuntimeError):
 def is_reservation_inquiry(message: str) -> bool:
     text = normalize_persian_text(message)
     return bool(not _PRICE_INQUIRY.search(text) and (
-        _BOOKING_REQUEST.search(text) or _BOOKING_INQUIRY.search(text) or _DAYS_INQUIRY.search(text) or _CLOCK.search(text)
+        _BOOKING_REQUEST.search(text) or _BOOKING_INQUIRY.search(text) or _DAYS_INQUIRY.search(text)
+        or _DOCTOR_LIST_INQUIRY.search(text) or _CLOCK.search(text)
     ))
 
 
@@ -299,9 +304,25 @@ class ReservationFlow:
         scope = selection.get("business_id", state.get("business_id"))
         directory = {(slot.business_id, slot.doctor_id): slot.doctor_name for slot in schedule
                      if scope is None or slot.business_id == scope}
+        asking_doctors = bool(_DOCTOR_LIST_INQUIRY.search(text) and not _PRICE_INQUIRY.search(text))
+        if self.doctor_directory is not None and (
+            asking_doctors or ("doctor_id" not in selection and (waiting_for_doctor or not state.get("doctor_id") or _DOCTOR_TITLE.search(text)))
+        ):
+            directory = {**self.doctor_directory(scope), **directory}
+
+        if asking_doctors:
+            for key in ("doctor_id", "doctor_name", "slot_id", "offer", "list_days", "listed_days"):
+                state.pop(key, None)
+            state.update({key: value for key, value in selection.items() if key in ("business_id", "date", "time")})
+            state["stage"] = "doctor"
+            if scope is None and len({business for business, _ in directory}) > 1:
+                return "حتماً. پزشک‌های کدوم کلینیک رو براتون بگم؟"
+            names = list(dict.fromkeys(directory.values()))
+            if not names:
+                return "متأسفم، فهرست پزشک‌های این کلینیک الان در دسترسم نیست."
+            return f"سلام، {'، '.join(names)} در این کلینیک هستن. برای کدوم دکتر نوبت می‌خواید؟"
+
         if "doctor_id" not in selection:
-            if self.doctor_directory is not None and (stage == "doctor" or not state.get("doctor_id") or _DOCTOR_TITLE.search(text)):
-                directory = {**self.doctor_directory(scope), **directory}
             candidates = [(strength, business, doctor, name)
                           for (business, doctor), name in directory.items()
                           if (strength := 3 if text == doctor.casefold() else _doctor_match(text, name))]

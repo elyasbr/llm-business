@@ -678,6 +678,13 @@
                     "business_id": "business-1001",
                     "query": "دکتر محمدی چه روزایی وقت داره؟"
                   }
+                },
+                "booking_doctor_list": {
+                  "summary": "رزرو | فهرست پزشک‌های کلینیک",
+                  "value": {
+                    "business_id": "business-1001",
+                    "query": "سلام یه نوبت میخواستم چه دکترهایی دارید"
+                  }
                 }
               }
             }
