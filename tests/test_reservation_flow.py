@@ -185,6 +185,36 @@ class ReservationTests(unittest.TestCase):
         self.assertIn("۱۰:۳۰", offer)
         self.assertIn("دکتر علی محمدی", offer)
 
+    def test_lists_open_days_for_the_requested_doctor_without_offering_a_slot(self):
+        new_slot = self.slot("mh-next-day", DOCTOR, "دکتر علی محمدی", "09:00", available=True)
+        new_slot["start_at"] = "2099-01-04T09:00:00+03:30"
+        other_slot = self.slot("other-day", "person-502", "دکتر سارا احمدی", "10:00", available=True)
+        other_slot["start_at"] = "2099-01-06T10:00:00+03:30"
+        self.slots.extend((new_slot, other_slot))
+        self.write_schedule()
+        message = "دکتر محمدی چه روزایی وقت داره؟"
+        self.assertTrue(is_reservation_inquiry(message))
+        session, days = self.flow.turn({"business_id": BUSINESS, "message": message})
+        self.assertIn("۲ ژانویه", days)
+        self.assertIn("۴ ژانویه", days)
+        self.assertNotIn("۶ ژانویه", days)
+        self.assertIn("دکتر علی محمدی", days)
+        with self.assertRaises(ReservationConflict):
+            self.flow.save_booking(session)
+        _, offer = self.flow.turn({"session_id": session, "message": "۴ ژانویه"})
+        self.assertIn("۰۹:۰۰", offer)
+        self.assertIn("۴ ژانویه", offer)
+
+    def test_days_query_asks_for_doctor_and_excludes_a_saved_slot(self):
+        booking_id, _ = self.start()
+        self.flow.turn({"session_id": booking_id, "confirmed": True})
+        self.flow.save_booking(booking_id)
+        session, prompt = self.flow.turn({"business_id": BUSINESS, "message": "چه روزهایی وقت دارید؟"})
+        self.assertIn("کدوم دکتر", prompt)
+        _, days = self.flow.turn({"session_id": session, "message": "محمدی"})
+        self.assertIn("با دکتر علی محمدی وقت خالی نداریم", days)
+        self.assertNotIn("احمدی", days)
+
     def test_booking_with_named_doctor_and_price_queries(self):
         _, offer = self.flow.turn({"message": "برای دکتر محمدی نوبت میخواستم"})
         self.assertIn("دکتر علی محمدی", offer)

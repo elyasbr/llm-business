@@ -10,7 +10,7 @@ import uuid
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from math import isfinite
 from pathlib import Path
 from typing import Any
@@ -29,6 +29,7 @@ _NO = {
 _SELECTION_FIELDS = ("business_id", "doctor_id", "date", "time", "slot_id")
 _PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 _MONTHS = ("ژانویه", "فوریه", "مارس", "آوریل", "مه", "ژوئن", "ژوئیه", "اوت", "سپتامبر", "اکتبر", "نوامبر", "دسامبر")
+_WEEKDAYS = ("دوشنبه", "سه‌شنبه", "چهارشنبه", "پنج‌شنبه", "جمعه", "شنبه", "یک‌شنبه")
 _CLOCK = re.compile(r"ساعت\s*(\d{1,2})(?::(\d{2}))?(?![\d:])|(?<!\d)(\d{1,2}):(\d{2})(?!\d)")
 _DOCTOR_TITLE = re.compile(r"\b(?:دکتر|doctor|dr)\s+(?!(?:برای|چه|کدام|در|دارید|می|میخوا\w*)\b)\w+")
 _OFFER_STAGES = {"offer", "confirm", "name", "national_id", "mobile"}
@@ -41,6 +42,10 @@ _BOOKING_REQUEST = re.compile(
 _BOOKING_INQUIRY = re.compile(
     r"\b(?:(?:وقت|نوبت)\s+(?:خالی|آزاد)|(?:اولین|نزدیک\s*ترین)\s+(?:وقت|نوبت)|"
     r"(?:وقت|نوبت)(?:\s+ویزیت)?\s+(?:دارید|دارین))\b"
+)
+_DAYS_INQUIRY = re.compile(
+    r"\b(?:(?:چه|کدوم|کدام)\s+روز(?:ی|ا|ایی|ها|هایی)?(?:\s+\w+){0,4}\s+(?:وقت|نوبت)"
+    r"|روزهای\s+(?:خالی|آزاد)(?:\s+(?:ویزیت|دکتر|نوبت))?)\b"
 )
 _PRICE_INQUIRY = re.compile(r"\b(?:قیمت|هزینه|تعرفه)\b")
 _SESSION_TTL = 24 * 60 * 60
@@ -61,7 +66,7 @@ class ScheduleError(RuntimeError):
 def is_reservation_inquiry(message: str) -> bool:
     text = normalize_persian_text(message)
     return bool(not _PRICE_INQUIRY.search(text) and (
-        _BOOKING_REQUEST.search(text) or _BOOKING_INQUIRY.search(text) or _CLOCK.search(text)
+        _BOOKING_REQUEST.search(text) or _BOOKING_INQUIRY.search(text) or _DAYS_INQUIRY.search(text) or _CLOCK.search(text)
     ))
 
 
@@ -77,9 +82,8 @@ class Slot:
 
     @property
     def label(self) -> str:
-        date = self.start_at
-        day = f"{date.day} {_MONTHS[date.month - 1]} {date.year}".translate(_PERSIAN_DIGITS)
-        return f"ساعت {_display_time(date.strftime('%H:%M'))}، {day} با {self.doctor_name}"
+        day = _display_date(self.start_at.date())
+        return f"ساعت {_display_time(self.start_at.strftime('%H:%M'))}، {day} با {self.doctor_name}"
 
 
 class ReservationFlow:
@@ -267,6 +271,15 @@ class ReservationFlow:
             state["stage"] = "cancelled"
             return "باشه، فعلاً نوبتی براتون رزرو نمی‌کنیم."
 
+        asking_days = bool(_DAYS_INQUIRY.search(text) and not _PRICE_INQUIRY.search(text))
+        if asking_days:
+            for key in ("date", "time", "slot_id", "offer", "listed_days"):
+                state.pop(key, None)
+            state["list_days"] = True
+            if stage != "doctor":
+                state["stage"] = stage = "search"
+        listing_days = state.get("list_days", False)
+
         schedule = self._schedule()
         slots = [slot for slot in schedule if slot.available and slot.slot_id not in booked_ids
                  and _slot_time(slot) not in booked_times and slot.start_at > datetime.now(slot.start_at.tzinfo)]
@@ -275,6 +288,8 @@ class ReservationFlow:
         elif slots and re.search(r"\b(?:امروز|فردا)\b", text):
             days = int(bool(re.search(r"\bفردا\b", text)))
             selection.setdefault("date", (datetime.now(slots[0].start_at.tzinfo).date() + timedelta(days=days)).isoformat())
+        elif state.get("listed_days") and (chosen := _choose_listed_day(text, state["listed_days"])):
+            selection.setdefault("date", chosen)
         if (match := _CLOCK.search(text)):
             hour, minute = (match[1], match[2] or "00") if match[1] else (match[3], match[4])
             if int(hour) < 24 and int(minute) < 60:
@@ -321,9 +336,9 @@ class ReservationFlow:
             state.pop("offer", None)
 
         booking_requested = bool(_BOOKING_REQUEST.search(text) and not _PRICE_INQUIRY.search(text))
-        if not (state.get("doctor_id") or state.get("slot_id")) and (booking_requested or waiting_for_doctor):
+        if not (state.get("doctor_id") or state.get("slot_id")) and (booking_requested or waiting_for_doctor or listing_days):
             state["stage"] = "doctor"
-            if waiting_for_doctor and text and not selection and not booking_requested and decision not in _YES:
+            if waiting_for_doctor and text and not selection and not (booking_requested or asking_days) and decision not in _YES:
                 return "ببخشید، با این اسم نتونستم دکتر رو پیدا کنم. اسم کامل یا شناسه‌شون رو می‌گید؟"
             return "حتماً. برای کدوم دکتر نوبت می‌خواید؟"
 
@@ -363,6 +378,20 @@ class ReservationFlow:
             return "ببخشید، الان اطلاعات ثبت این نوبت کامل نیست. لطفاً با پذیرش تماس بگیرید."
         requested = state.get("time")
         doctor = state.get("doctor_name") or directory.get((state.get("business_id"), state.get("doctor_id")))
+        if listing_days:
+            state.pop("list_days", None)
+            state["stage"] = "search"
+            days = list(dict.fromkeys(slot.start_at.date() for slot in bookable))
+            if not days:
+                return f"متأسفم، فعلاً با {doctor or 'پزشک درخواستی'} وقت خالی نداریم."
+            shown_days = days[:5]
+            state["listed_days"] = [day.isoformat() for day in shown_days]
+            days_label = "، ".join(f"{_WEEKDAYS[day.weekday()]} {_display_date(day)}" for day in shown_days)
+            doctor = doctor or bookable[0].doctor_name
+            if len(days) > len(shown_days):
+                return f"نزدیک‌ترین روزهای خالی {doctor} {days_label} هستن. کدوم تاریخ براتون مناسبه؟"
+            return f"برای {days_label} با {doctor} وقت خالی داریم. کدوم تاریخ براتون مناسبه؟"
+
         if not relevant:
             state["stage"] = "search"
             if state.get("doctor_id") and not doctor:
@@ -380,6 +409,18 @@ class ReservationFlow:
         if requested and exact is None:
             prefix = f"متأسفم، برای ساعت {_display_time(requested)} با {offer.doctor_name} وقت خالی نداریم. "
         return f"{prefix}برای {offer.label} وقت داریم. همین وقت رو براتون ثبت کنم؟"
+
+
+def _display_date(value: date) -> str:
+    return f"{value.day} {_MONTHS[value.month - 1]} {value.year}".translate(_PERSIAN_DIGITS)
+
+
+def _choose_listed_day(text: str, values: list[str]) -> str | None:
+    days = [date.fromisoformat(value) for value in values]
+    weekday_text = text.split("،", 1)[0].removeprefix("روز ").removesuffix(" لطفا").strip("؟.! ")
+    matches = [day for day in days if normalize_persian_text(_WEEKDAYS[day.weekday()]).replace(" ", "") == weekday_text.replace(" ", "")
+               or re.search(rf"(?<!\w){day.day}\s+{_MONTHS[day.month - 1]}(?!\w)", text)]
+    return matches[0].isoformat() if len(matches) == 1 else None
 
 
 def _display_time(value: str) -> str:
