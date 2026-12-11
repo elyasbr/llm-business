@@ -537,6 +537,9 @@ class ReservationFlow:
             return "ببخشید، الان اطلاعات ثبت این نوبت کامل نیست. لطفاً با پذیرش تماس بگیرید."
         requested = state.get("time")
         doctor = state.get("doctor_name") or directory.get((state.get("business_id"), state.get("doctor_id")))
+        if self.schedule is None:
+            state["stage"] = "search"
+            return "ببخشید، الان به برنامهٔ نوبت‌دهی دسترسی ندارم. لطفاً کمی بعد دوباره امتحان کنید."
         if listing_days:
             state.pop("list_days", None)
             state["stage"] = "search"
@@ -564,8 +567,10 @@ class ReservationFlow:
                 return f"متأسفم، برای {relative_day.group()} با {doctor} وقت خالی نداریم. یه روز دیگه براتون مناسبه؟"
             if doctor and requested:
                 return f"متأسفم، برای ساعت {_display_time(requested)} با {doctor} وقت خالی نداریم. چه روز یا ساعت دیگه‌ای براتون مناسبه؟"
+            if doctor and state.get("date"):
+                return f"برای اون تاریخ با {doctor} وقت خالی نداریم. یه روز دیگه براتون مناسبه؟"
             if doctor:
-                return f"متأسفم، برای اون زمان با {doctor} وقت خالی نداریم. چه روز یا ساعت دیگه‌ای براتون مناسبه؟"
+                return f"فعلاً با {doctor} وقت خالی نداریم."
             return "متأسفم، برای زمانی که گفتید وقت خالی نداریم. یه روز یا ساعت دیگه براتون مناسبه؟"
         exact = next((slot for slot in bookable if slot.start_at.strftime("%H:%M") == requested), None)
         offer = exact or bookable[0]

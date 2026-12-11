@@ -99,6 +99,23 @@ class ReservationTests(unittest.TestCase):
         self.assertIn("وقت خالی نداریم", reply)
         self.assertNotIn("احمدی", reply)
 
+    def test_general_availability_with_all_times_taken_does_not_imply_a_requested_time(self):
+        self.slots[-1]["available"] = False
+        self.write_schedule()
+        _, reply = self.flow.turn({"business_id": BUSINESS, "message": "از دکتر محمدی چه زمان خالی دارید"})
+        self.assertEqual(reply, "فعلاً با دکتر علی محمدی وقت خالی نداریم.")
+
+    def test_unconfigured_schedule_does_not_report_times_as_unavailable(self):
+        def profiles(scope):
+            self.assertEqual(scope, BUSINESS)
+            return {(BUSINESS, DOCTOR): DoctorProfile("دکتر علی محمدی", (), "")}
+
+        flow = ReservationFlow(self.database, None, doctor_directory=profiles)
+        for message in ("از دکتر محمدی چه زمان خالی دارید", "دکتر محمدی چه روزهایی وقت داره؟"):
+            with self.subTest(message=message):
+                _, reply = flow.turn({"business_id": BUSINESS, "message": message})
+                self.assertIn("به برنامهٔ نوبت‌دهی دسترسی ندارم", reply)
+
     def test_slot_that_became_unavailable_cannot_be_confirmed(self):
         session, _ = self.start()
         self.slots[-1]["available"] = False
