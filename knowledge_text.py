@@ -23,6 +23,11 @@ def normalize_persian_text(text: Any) -> str:
     return " ".join(cleaned.casefold().split())
 
 
+def is_greeting(text: str) -> bool:
+    greeting = normalize_persian_text(text).strip(" .!؟?،؛…")
+    return greeting in {"سلام", "سلام علیکم", "سلام و عرض ادب", "سلام وقت بخیر", "سلام، وقت بخیر", "درود", "وقت بخیر"}
+
+
 def contains_phrase(text: str, phrase: str) -> bool:
     return bool(re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", text))
 

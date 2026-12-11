@@ -36,6 +36,7 @@ from knowledge_store import (
     document_id,
     embedding_model,
 )
+from knowledge_text import is_greeting
 from patient_store import InvalidPatient, PatientConflict, PatientStore
 from reservation_flow import ReservationConflict, ReservationError, ReservationFlow, ScheduleError, is_reservation_inquiry
 
@@ -252,10 +253,6 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
             self._reply_to_reservation({**body, "message": text})
             return
 
-        model_status = self.server.model_status
-        if model_status != "READY":
-            self._send_model_status(model_status)
-            return
         business_id = None
         if "business_id" in body:
             try:
@@ -265,6 +262,14 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
         limit = body.get("limit", DEFAULT_RESULT_LIMIT)
         if type(limit) is not int or not 1 <= limit <= MAX_RESULT_LIMIT:
             raise InvalidDocument("فیلد limit باید عدد صحیح بین ۱ تا ۱۰ باشد.")
+        if "session_id" not in body and is_greeting(text):
+            self._send_reservation(HTTPStatus.OK, "سلام، چطور می‌تونم کمکتون کنم؟")
+            return
+
+        model_status = self.server.model_status
+        if model_status != "READY":
+            self._send_model_status(model_status)
+            return
         result = query_knowledge(self.server.store, text, max(limit, 2), business_id=business_id)
         hits = result["results"]
         direct_doctors = [hit for hit in hits if result["action"] == "SHOW_DOCTOR" and is_doctor_name_query(text, hit)]
