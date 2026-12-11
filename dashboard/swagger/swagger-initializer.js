@@ -1,5 +1,6 @@
 const sampleSession = "0123456789abcdef0123456789abcdef";
 const conversationPaths = new Set(["/api/v1/knowledge/query", "/api/v1/reservation/turn"]);
+const bookingPath = "/api/v1/reservation/bookings";
 let latestReservationSession;
 
 function isLocalConversation(resource) {
@@ -16,13 +17,21 @@ SwaggerUIBundle({
   persistAuthorization: false,
   validatorUrl: null,
   requestInterceptor(request) {
-    if (request.method?.toUpperCase() !== "POST" || !isLocalConversation(request.url) || typeof request.body !== "string") {
+    const url = new URL(request.url, window.location.href);
+    const isBooking = url.origin === window.location.origin && url.pathname === bookingPath;
+    if (request.method?.toUpperCase() !== "POST" || (!isBooking && !isLocalConversation(request.url)) || typeof request.body !== "string") {
       return request;
     }
     let body;
     try {
       body = JSON.parse(request.body);
     } catch {
+      return request;
+    }
+    if (isBooking) {
+      if (body?.request_id === sampleSession && latestReservationSession) {
+        request.body = JSON.stringify({ ...body, request_id: latestReservationSession });
+      }
       return request;
     }
     if (body?.session_id === sampleSession && latestReservationSession) {

@@ -7,6 +7,7 @@ import hmac
 import json
 import logging
 import os
+import sqlite3
 from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -35,13 +36,14 @@ from knowledge_store import (
     document_id,
     embedding_model,
 )
-from reservation_flow import ReservationError, ReservationFlow, ScheduleError, is_reservation_inquiry
+from reservation_flow import ReservationConflict, ReservationError, ReservationFlow, ScheduleError, is_reservation_inquiry
 
 
 _LOG = logging.getLogger(__name__)
 _ASSET_DIR = Path(__file__).resolve().parent / "dashboard" / "swagger"
 _API_PREFIX = "/api/v1/knowledge"
 _RESERVATION_TURN = "/api/v1/reservation/turn"
+_RESERVATION_BOOKINGS = "/api/v1/reservation/bookings"
 _METHODS = "GET, POST, PUT, DELETE, OPTIONS"
 _MODEL_MESSAGES = {
     "MODEL_LOADING": "مدل جست‌وجو در حال آماده‌شدن است. وضعیت را در مسیر /readyz بررسی کنید.",
@@ -228,7 +230,7 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
             )
 
     def _handle_query(self, body: dict[str, Any]) -> None:
-        structured = "appointment" in body or "confirmed" in body or ("session_id" in body and "patient" in body)
+        structured = "appointment" in body or "confirmed" in body
         text = body.get("query", "" if structured else None)
         if not isinstance(text, str) or len(text.strip()) > MAX_QUERY_LENGTH or (
             ("query" in body or not structured) and not any(ch.isalnum() for ch in text)
@@ -278,11 +280,11 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
         headers["Content-Disposition"] = 'attachment; filename="reservation.json"'
         self._send_json({
             "action": "BOOK_APPOINTMENT",
-            "message": "ممنون، درخواست نوبت‌تون برای ثبت نهایی آماده‌ست.",
+            "message": "باشه، الان نوبت رو براتون ثبت می‌کنم.",
             **message,
         }, status, headers=headers)
 
-    def _handle_reservation(self) -> None:
+    def _handle_reservation(self, path: str) -> None:
         if self.command != "POST":
             self._send_reservation(HTTPStatus.METHOD_NOT_ALLOWED, "برای این مسیر از POST استفاده کنید.")
             return
@@ -301,6 +303,21 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
                 raise ReservationError(error)
         except ValueError as exc:
             self._send_reservation(HTTPStatus.BAD_REQUEST, str(exc))
+            return
+        if path == _RESERVATION_BOOKINGS:
+            try:
+                booking, created = self.server.reservation.save_booking(body.get("request_id"))
+            except ReservationError as exc:
+                self._send_reservation(HTTPStatus.BAD_REQUEST, str(exc))
+            except ReservationConflict as exc:
+                self._send_reservation(HTTPStatus.CONFLICT, str(exc))
+            except ScheduleError as exc:
+                self._send_reservation(HTTPStatus.SERVICE_UNAVAILABLE, str(exc))
+            except sqlite3.Error:
+                _LOG.exception("Reservation booking persistence failed")
+                self._send_reservation(HTTPStatus.SERVICE_UNAVAILABLE, "ببخشید، الان نتونستم نوبت رو ثبت کنم. لطفاً دوباره امتحان کنید.")
+            else:
+                self._send_json(booking, HTTPStatus.CREATED if created else HTTPStatus.OK)
             return
         self._reply_to_reservation(body)
 
@@ -334,8 +351,8 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
             if path == f"{_API_PREFIX}/openapi.json":
                 self._send_json(self.server.openapi)
                 return
-        if path == _RESERVATION_TURN:
-            self._handle_reservation()
+        if path in {_RESERVATION_TURN, _RESERVATION_BOOKINGS}:
+            self._handle_reservation(path)
             return
         if path.startswith(f"{_API_PREFIX}/"):
             if self._is_authorized():

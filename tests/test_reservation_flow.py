@@ -1,15 +1,17 @@
 import json
+import sqlite3
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 
-from reservation_flow import ReservationError, ReservationFlow, ScheduleError
+from reservation_flow import ReservationConflict, ReservationError, ReservationFlow, ScheduleError
 
 
 BUSINESS = "business-1001"
 DOCTOR = "person-501"
 DAY = "2099-01-02"
-PATIENT = {"full_name": "بیمار آزمایشی", "national_id": "0012345679", "mobile": "09123456789"}
 
 
 class ReservationTests(unittest.TestCase):
@@ -24,7 +26,8 @@ class ReservationTests(unittest.TestCase):
             self.slot("mh-1030", DOCTOR, "دکتر علی محمدی", "10:30", available=True),
         ]
         self.write_schedule()
-        self.flow = ReservationFlow(root / "sessions.sqlite3", self.schedule)
+        self.database = root / "sessions.sqlite3"
+        self.flow = ReservationFlow(self.database, self.schedule)
 
     def slot(self, slot_id, doctor_id, name, hour, *, available):
         return {
@@ -44,15 +47,15 @@ class ReservationTests(unittest.TestCase):
         return {"business_id": BUSINESS, "doctor_id": DOCTOR, "date": DAY, "time": "10:00", **fields}
 
     def start(self):
-        return self.flow.turn({"appointment": self.selection(), "patient": PATIENT})
+        return self.flow.turn({"appointment": self.selection()})
 
-    def test_proposal_and_confirmation_preserve_doctor_and_patient(self):
+    def test_proposal_and_confirmation_preserve_doctor_and_structure(self):
         session, prompt = self.start()
         self.assertIn("ساعت ۱۰:۰۰", prompt)
         self.assertIn("ساعت ۱۰:۳۰", prompt)
         self.assertIn("دکتر علی محمدی", prompt)
         self.assertNotIn("احمدی", prompt)
-        self.assertIn("همین وقت رو رزرو کنم؟", prompt)
+        self.assertIn("همین وقت رو براتون ثبت کنم؟", prompt)
 
         _, payload = self.flow.turn({"session_id": session, "confirmed": True})
         self.assertEqual(payload["request_id"], session)
@@ -65,7 +68,7 @@ class ReservationTests(unittest.TestCase):
                 "cost": [{"price": "12000.00", "asset": "IRR"}], "useVoucher": False,
             },
         }])
-        self.assertEqual(payload["patient"], {**PATIENT, "mobile": "+989123456789"})
+        self.assertEqual(set(payload), {"request_id", "json"})
         self.assertEqual(self.flow.turn({"session_id": session, "confirmed": True})[1], payload)
 
     def test_declining_cannot_be_followed_by_booking(self):
@@ -76,13 +79,13 @@ class ReservationTests(unittest.TestCase):
 
     def test_structured_confirmation_requires_a_session_and_a_shown_offer(self):
         with self.assertRaisesRegex(ReservationError, "session_id"):
-            self.flow.turn({"appointment": self.selection(), "patient": PATIENT, "confirmed": True})
+            self.flow.turn({"appointment": self.selection(), "confirmed": True})
         session = self.flow.start_for_doctor(BUSINESS, DOCTOR, "دکتر علی محمدی")
         _, first = self.flow.turn({
-            "session_id": session, "appointment": self.selection(), "patient": PATIENT, "confirmed": True,
+            "session_id": session, "appointment": self.selection(), "confirmed": True,
         })
         self.assertIsInstance(first, str)
-        self.assertIn("همین وقت رو رزرو کنم؟", first)
+        self.assertIn("همین وقت رو براتون ثبت کنم؟", first)
 
     def test_no_fallback_to_another_doctor_when_no_slot_is_available(self):
         self.slots[-1]["available"] = False
@@ -160,19 +163,60 @@ class ReservationTests(unittest.TestCase):
             with self.subTest(body=body), self.assertRaises(ReservationError):
                 self.flow.turn(body)
 
-    def test_conversation_accepts_spoken_responses_and_flat_fields(self):
+    def test_conversation_accepts_spoken_confirmation_without_patient_details(self):
         session, offer = self.flow.turn({**self.selection(), "message": "سلام، وقت خالی دارید؟"})
-        self.assertIn("براتون مناسبه", offer)
-        for message, expected in (
-            ("بله، لطفاً", "نام و نام خانوادگی"),
-            ("بیمار آزمایشی", "کد ملی"),
-            ("۰۰۱۲۳۴۵۶۷۹", "شمارهٔ موبایل"),
-            ("123", "شمارهٔ موبایل کامل نیست"),
-            ("۰۹۱۲۳۴۵۶۷۸۹", "همین وقت رو رزرو کنم"),
-        ):
-            self.assertIn(expected, self.flow.turn({"session_id": session, "message": message})[1])
+        self.assertIn("همین وقت رو براتون ثبت کنم؟", offer)
         _, payload = self.flow.turn({"session_id": session, "message": "بله لطفاً"})
         self.assertEqual(payload["json"][0]["reserve"]["branchStaffId"], f"branch-{DOCTOR}")
+        self.assertNotIn("patient", payload)
+
+    def test_save_requires_confirmation_and_persists_across_restart(self):
+        session, _ = self.start()
+        with self.assertRaises(ReservationConflict):
+            self.flow.save_booking(session)
+        self.flow.turn({"session_id": session, "confirmed": True})
+        with closing(sqlite3.connect(self.database)) as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM reservation_bookings").fetchone()[0], 0)
+        saved, created = self.flow.save_booking(session)
+        self.assertTrue(created)
+        self.assertEqual(saved["status"], "BOOKED")
+        self.assertIn("نوبت‌تون", saved["message"])
+        reopened = ReservationFlow(self.database, self.schedule)
+        self.assertEqual(reopened.save_booking(session), (saved, False))
+        _, available = reopened.turn({"appointment": self.selection()})
+        self.assertIn("وقت خالی نداریم", available)
+
+    def test_save_revalidates_the_confirmed_slot(self):
+        session, _ = self.start()
+        self.flow.turn({"session_id": session, "confirmed": True})
+        self.slots[-1]["available"] = False
+        self.write_schedule()
+        with self.assertRaises(ReservationConflict):
+            self.flow.save_booking(session)
+
+    def test_concurrent_saves_for_one_slot_create_only_one_booking(self):
+        requests = [self.start()[0] for _ in range(2)]
+        for request_id in requests:
+            self.flow.turn({"session_id": request_id, "confirmed": True})
+
+        def save_status(request_id):
+            try:
+                return self.flow.save_booking(request_id)[0]["status"]
+            except ReservationConflict:
+                return "CONFLICT"
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertCountEqual(pool.map(save_status, requests), ["BOOKED", "CONFLICT"])
+
+    def test_legacy_patient_fields_are_not_persisted_by_new_requests(self):
+        session, _ = self.flow.turn({"appointment": self.selection(), "patient": {"full_name": "Legacy Input"}})
+        _, confirmed = self.flow.turn({"session_id": session, "confirmed": True})
+        saved, _ = self.flow.save_booking(session)
+        self.assertNotIn("patient", confirmed)
+        self.assertNotIn("patient", saved)
+        with closing(sqlite3.connect(self.database)) as connection:
+            state = connection.execute("SELECT state FROM reservation_sessions WHERE id = ?", (session,)).fetchone()[0]
+            self.assertNotIn("Legacy Input", state)
 
 
 if __name__ == "__main__":

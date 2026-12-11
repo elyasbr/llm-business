@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "API پایگاه دانش معنایی کلینیک",
-    "version": "2.5.0",
+    "version": "2.6.0",
     "description": "سند JSON همراه Embedding در **ChromaDB** ذخیره می‌شود. **Knowledge Query** سؤال Exon را می‌گیرد و اطلاعات مرتبط و Action پیشنهادی را برمی‌گرداند. نمونهٔ کلینیک تخصصی مهر برای ثبت و آزمایش آماده است. وضعیت مدل را قبل از ثبت در [/readyz](/readyz) بررسی کنید."
   },
   "servers": [{"url":"/","description":"سرور فعلی"}],
@@ -16,7 +16,7 @@
         ],
         "operationId": "reservationTurn",
         "summary": "ادامهٔ مکالمهٔ نوبت‌دهی",
-        "description": "مکالمه را با message یا با آبجکت‌های appointment و patient آغاز کنید. بعد از دریافت پیشنهاد، مقدار X-Reservation-Session را در session_id بفرستید. برای تأیید یا رد، confirmed می‌تواند true یا false باشد. خروجی‌های عادی فقط action برابر TEXT و message دارند. تأیید نهایی فایل BOOK_APPOINTMENT را با message و json برمی‌گرداند. در خروجی BOOK_APPOINTMENT، فیلد json آرایهٔ رزرو و patient و request_id فیلدهای سطح پاسخ‌اند.",
+        "description": "با message یا appointment وقت خالی بپرسید. برای قبول یا رد وقت پیشنهادی session_id را از هدر X-Reservation-Session بگیرید و confirmed را true یا false بفرستید. در صورت تأیید، فایل BOOK_APPOINTMENT و request_id برای ارسال به /api/v1/reservation/bookings دریافت می‌شوند.",
         "requestBody": {
           "required": true,
           "content": {
@@ -26,18 +26,13 @@
               },
               "examples": {
                 "structured_start": {
-                  "summary": "ساختاریافته ۱ | مشخصات نوبت و بیمار",
+                  "summary": "ساختاریافته ۱ | مشخصات نوبت",
                   "value": {
                     "appointment": {
                       "business_id": "business-1001",
                       "doctor_id": "person-501",
                       "date": "2030-01-02",
                       "time": "10:00"
-                    },
-                    "patient": {
-                      "full_name": "بیمار آزمایشی",
-                      "national_id": "0012345679",
-                      "mobile": "09123456789"
                     }
                   }
                 },
@@ -104,20 +99,15 @@
                     "summary": "پیام قبل از تأیید",
                     "value": {
                       "action": "TEXT",
-                      "message": "ممنون. کد ملی ۱۰ رقمی بیمار رو هم می‌گید؟"
+                      "message": "برای ساعت ۱۰:۳۰ با دکتر علی محمدی وقت داریم. همین وقت رو براتون ثبت کنم؟"
                     }
                   },
                   "confirmed": {
                     "summary": "رزرو پس از تأیید نهایی با دادهٔ آزمایشی",
                     "value": {
                       "action": "BOOK_APPOINTMENT",
-                      "message": "ممنون، درخواست نوبت‌تون برای ثبت نهایی آماده‌ست.",
+                      "message": "باشه، الان نوبت رو براتون ثبت می‌کنم.",
                       "request_id": "0123456789abcdef0123456789abcdef",
-                      "patient": {
-                        "full_name": "بیمار آزمایشی",
-                        "national_id": "0012345679",
-                        "mobile": "+989123456789"
-                      },
                       "json": [
                         {
                           "businessId": "business-1001",
@@ -192,6 +182,166 @@
         }
       }
     },
+    "/api/v1/reservation/bookings": {
+      "post": {
+        "tags": [
+          "رزرو نوبت"
+        ],
+        "operationId": "saveReservation",
+        "summary": "ثبت نهایی نوبت",
+        "description": "request_id را از پاسخ BOOK_APPOINTMENT بگیرید و اینجا بفرستید. رزرو در SQLite ذخیره می‌شود. تکرار همین شناسه خروجی قبلی را برمی‌گرداند.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReservationSaveRequest"
+              },
+              "examples": {
+                "save_confirmed": {
+                  "summary": "ساختاریافته ۳ | ثبت نهایی نوبت تأییدشده",
+                  "value": {
+                    "request_id": "0123456789abcdef0123456789abcdef"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "نوبت ذخیره شد.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedReservation"
+                },
+                "example": {
+                  "request_id": "0123456789abcdef0123456789abcdef",
+                  "status": "BOOKED",
+                  "message": "نوبت‌تون برای ساعت ۱۰:۳۰، ۲ ژانویه ۲۰۳۰ با دکتر علی محمدی ثبت شد.",
+                  "json": [
+                    {
+                      "businessId": "business-1001",
+                      "date": "2030-01-02",
+                      "timeTemplate": {
+                        "timeId": "time-mehr-demo-1030",
+                        "time": 1030
+                      },
+                      "reserve": {
+                        "branchStaffId": "branch-staff-mehr-501",
+                        "serviceId": "service-101",
+                        "cost": [
+                          {
+                            "price": "3500000",
+                            "asset": "IRR"
+                          },
+                          {
+                            "price": "110",
+                            "asset": "USD"
+                          }
+                        ],
+                        "useVoucher": false
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "همین درخواست قبلاً ذخیره شده است.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedReservation"
+                },
+                "example": {
+                  "request_id": "0123456789abcdef0123456789abcdef",
+                  "status": "BOOKED",
+                  "message": "نوبت‌تون برای ساعت ۱۰:۳۰، ۲ ژانویه ۲۰۳۰ با دکتر علی محمدی ثبت شد.",
+                  "json": [
+                    {
+                      "businessId": "business-1001",
+                      "date": "2030-01-02",
+                      "timeTemplate": {
+                        "timeId": "time-mehr-demo-1030",
+                        "time": 1030
+                      },
+                      "reserve": {
+                        "branchStaffId": "branch-staff-mehr-501",
+                        "serviceId": "service-101",
+                        "cost": [
+                          {
+                            "price": "3500000",
+                            "asset": "IRR"
+                          },
+                          {
+                            "price": "110",
+                            "asset": "USD"
+                          }
+                        ],
+                        "useVoucher": false
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "ورودی یا شناسه نامعتبر است.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "کلید دسترسی معتبر نیست.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "درخواست تأیید نشده، منقضی شده یا وقت دیگر در دسترس نیست.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "بدنهٔ درخواست بیش از حد مجاز است.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "برنامهٔ نوبت‌دهی در دسترس نیست.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/knowledge/query": {
       "post": {
         "tags": [
@@ -199,7 +349,7 @@
         ],
         "operationId": "queryKnowledge",
         "summary": "Knowledge Query | جست‌وجوی اطلاعات و مکالمهٔ نوبت‌دهی",
-        "description": "مسیر Exon برای جست‌وجو و رزرو. نتیجهٔ عادی action برابر TEXT و فقط message دارد. برای جست‌وجوی دقیق پزشک و پرسیدن وقت او، X-Reservation-Session را در session_id درخواست بعدی بفرستید. نام پزشک و شناسهٔ او در همان مکالمه حفظ می‌شوند. پس از تأیید نهایی، فایل رزرو با action برابر BOOK_APPOINTMENT و فیلدهای message و json برمی‌گردد. در Swagger نمونه‌های ۱ تا ۷ را به‌ترتیب اجرا کنید. شناسهٔ نمونه در همین تب از هدر آخرین پاسخ مکالمه جایگزین می‌شود. برای درخواست ساختاریافته، appointment و patient یا confirmed را می‌توان بدون query فرستاد. در خروجی BOOK_APPOINTMENT، فیلد json آرایهٔ رزرو و patient و request_id فیلدهای سطح پاسخ‌اند.",
+        "description": "برای پرسیدن وقت، متن را در query بفرستید. در ادامهٔ گفت‌وگو از session_id استفاده کنید. نمونه‌های ۱ تا ۳ به‌ترتیب جست‌وجوی پزشک، بررسی ساعت و تأیید را نشان می‌دهند. پس از تأیید، برای ثبت نهایی از /api/v1/reservation/bookings استفاده کنید.",
         "requestBody": {
           "required": true,
           "content": {
@@ -222,36 +372,8 @@
                     "session_id": "0123456789abcdef0123456789abcdef"
                   }
                 },
-                "reservation_reply": {
-                  "summary": "۳ | پذیرش ساعت ۱۰:۳۰",
-                  "value": {
-                    "session_id": "0123456789abcdef0123456789abcdef",
-                    "query": "بله"
-                  }
-                },
-                "sample_name": {
-                  "summary": "۴ | نام کامل آزمایشی",
-                  "value": {
-                    "query": "بیمار آزمایشی",
-                    "session_id": "0123456789abcdef0123456789abcdef"
-                  }
-                },
-                "sample_national_id": {
-                  "summary": "۵ | کد ملی آزمایشی",
-                  "value": {
-                    "query": "۰۰۱۲۳۴۵۶۷۹",
-                    "session_id": "0123456789abcdef0123456789abcdef"
-                  }
-                },
-                "sample_mobile": {
-                  "summary": "۶ | شماره موبایل آزمایشی",
-                  "value": {
-                    "query": "۰۹۱۲۳۴۵۶۷۸۹",
-                    "session_id": "0123456789abcdef0123456789abcdef"
-                  }
-                },
                 "booking_confirm": {
-                  "summary": "۷ | تأیید نهایی و دریافت فایل رزرو",
+                  "summary": "۳ | تأیید وقت پیشنهادی",
                   "value": {
                     "query": "بله",
                     "session_id": "0123456789abcdef0123456789abcdef"
@@ -343,18 +465,13 @@
                   }
                 },
                 "structured_start": {
-                  "summary": "ساختاریافته ۱ | مشخصات نوبت و بیمار",
+                  "summary": "ساختاریافته ۱ | مشخصات نوبت",
                   "value": {
                     "appointment": {
                       "business_id": "business-1001",
                       "doctor_id": "person-501",
                       "date": "2030-01-02",
                       "time": "10:00"
-                    },
-                    "patient": {
-                      "full_name": "بیمار آزمایشی",
-                      "national_id": "0012345679",
-                      "mobile": "09123456789"
                     }
                   }
                 },
@@ -411,20 +528,15 @@
                     "summary": "پیام قبل از تأیید",
                     "value": {
                       "action": "TEXT",
-                      "message": "ممنون. کد ملی ۱۰ رقمی بیمار رو هم می‌گید؟"
+                      "message": "برای ساعت ۱۰:۳۰ با دکتر علی محمدی وقت داریم. همین وقت رو براتون ثبت کنم؟"
                     }
                   },
                   "confirmed": {
                     "summary": "رزرو پس از تأیید نهایی با دادهٔ آزمایشی",
                     "value": {
                       "action": "BOOK_APPOINTMENT",
-                      "message": "ممنون، درخواست نوبت‌تون برای ثبت نهایی آماده‌ست.",
+                      "message": "باشه، الان نوبت رو براتون ثبت می‌کنم.",
                       "request_id": "0123456789abcdef0123456789abcdef",
-                      "patient": {
-                        "full_name": "بیمار آزمایشی",
-                        "national_id": "0012345679",
-                        "mobile": "+989123456789"
-                      },
                       "json": [
                         {
                           "businessId": "business-1001",
@@ -692,7 +804,6 @@
           "action",
           "message",
           "request_id",
-          "patient",
           "json"
         ],
         "properties": {
@@ -717,9 +828,53 @@
             "type": "string",
             "pattern": "^[a-f0-9]{32}$",
             "description": "شناسهٔ ثابت برای تشخیص تکرار همین درخواست."
+          }
+        }
+      },
+      "ReservationSaveRequest": {
+        "type": "object",
+        "required": [
+          "request_id"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "description": "شناسهٔ ثابت برای تشخیص تکرار همین درخواست."
+          }
+        }
+      },
+      "SavedReservation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "status",
+          "message",
+          "json"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "description": "شناسهٔ ثابت برای تشخیص تکرار همین درخواست."
           },
-          "patient": {
-            "$ref": "#/components/schemas/ReservationPatient"
+          "status": {
+            "type": "string",
+            "enum": [
+              "BOOKED"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "json": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/ReservationStrategy"
+            },
+            "description": "آرایهٔ رزرو برای سامانهٔ مقصد. این مکالمه یک نوبت را تأیید می‌کند."
           }
         }
       },
@@ -805,27 +960,6 @@
           }
         }
       },
-      "ReservationPatient": {
-        "type": "object",
-        "required": [
-          "full_name",
-          "national_id",
-          "mobile"
-        ],
-        "properties": {
-          "full_name": {
-            "type": "string"
-          },
-          "mobile": {
-            "type": "string"
-          },
-          "national_id": {
-            "type": "string",
-            "pattern": "^[0-9]{10}$"
-          }
-        },
-        "additionalProperties": false
-      },
       "ReservationTurnRequest": {
         "type": "object",
         "properties": {
@@ -854,9 +988,6 @@
           },
           "slot_id": {
             "type": "string"
-          },
-          "patient": {
-            "$ref": "#/components/schemas/ReservationPatientInput"
           },
           "appointment": {
             "$ref": "#/components/schemas/AppointmentSelection"
@@ -900,28 +1031,6 @@
             "minLength": 1,
             "maxLength": 200,
             "example": "mehr-demo-1030"
-          }
-        }
-      },
-      "ReservationPatientInput": {
-        "type": "object",
-        "description": "مشخصات بیمار را یک‌جا یا چند مرحله‌ای بفرستید. برای خروجی رزرو، هر سه فیلد باید معتبر باشند.",
-        "properties": {
-          "full_name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200,
-            "example": "بیمار آزمایشی"
-          },
-          "national_id": {
-            "type": "string",
-            "description": "کد ملی ۱۰ رقمی به‌صورت رشته.",
-            "example": "0012345679"
-          },
-          "mobile": {
-            "type": "string",
-            "description": "شماره موبایل ایران در قالب 09 یا +98.",
-            "example": "09123456789"
           }
         }
       },
@@ -975,9 +1084,6 @@
           "slot_id": {
             "type": "string"
           },
-          "patient": {
-            "$ref": "#/components/schemas/ReservationPatientInput"
-          },
           "appointment": {
             "$ref": "#/components/schemas/AppointmentSelection"
           },
@@ -1001,12 +1107,6 @@
             "required": [
               "session_id",
               "confirmed"
-            ]
-          },
-          {
-            "required": [
-              "session_id",
-              "patient"
             ]
           }
         ]
