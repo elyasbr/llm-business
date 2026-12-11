@@ -574,7 +574,7 @@ class ReservationFlow:
             state["stage"] = "search"
             state.pop("list_days", None)
             when = "صبح‌های هفتهٔ آینده" if state.get("morning") else "هفتهٔ آینده"
-            return f"برای {when} با {doctor} وقت خالی نداریم. می‌خواید یه بازهٔ دیگه رو بررسی کنم؟"
+            return f"برای {when} با {doctor} وقت خالی نداریم. چه روز دیگه‌ای براتون مناسبه؟"
         if listing_days:
             state.pop("list_days", None)
             state["stage"] = "search"

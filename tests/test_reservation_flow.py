@@ -399,7 +399,7 @@ class ReservationTests(unittest.TestCase):
         self.write_schedule()
         question = "از دکتر محمدی هفتهٔ آینده وقت خالی دارید؟"
         _, empty = self.flow.turn({"business_id": BUSINESS, "message": question})
-        self.assertIn("برای هفتهٔ آینده با دکتر علی محمدی وقت خالی نداریم", empty)
+        self.assertEqual(empty, "برای هفتهٔ آینده با دکتر علی محمدی وقت خالی نداریم. چه روز دیگه‌ای براتون مناسبه؟")
 
         self.slots.append(slots[3][1])
         self.write_schedule()
