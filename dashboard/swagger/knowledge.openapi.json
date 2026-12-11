@@ -842,6 +842,13 @@
                     "query": "محمدی میخوام فردا"
                   }
                 },
+                "doctor_day_after_tomorrow_morning": {
+                  "summary": "رزرو | پس‌فردا صبح دکتر محمدی",
+                  "value": {
+                    "business_id": "business-1001",
+                    "query": "از دکتر محمدی برای پس‌فردا صبح وقت خالی دارید؟"
+                  }
+                },
                 "surname_missing": {
                   "summary": "بررسی مکالمه | نام خانوادگی پیدا نشد",
                   "value": {

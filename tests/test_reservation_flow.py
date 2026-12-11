@@ -343,6 +343,44 @@ class ReservationTests(unittest.TestCase):
         self.assertIn("۱۰:۳۰", offer)
         self.assertNotIn("احمدی", offer)
 
+    def test_day_after_tomorrow_morning_stays_with_the_requested_doctor(self):
+        local = timezone(timedelta(hours=3, minutes=30))
+        today = datetime.now(local).date()
+        tomorrow = (today + timedelta(days=1)).isoformat()
+        day_after = (today + timedelta(days=2)).isoformat()
+        upcoming = [
+            self.slot("mh-tomorrow-morning", DOCTOR, "دکتر علی محمدی", "08:00", available=True),
+            self.slot("mh-afternoon", DOCTOR, "دکتر علی محمدی", "15:00", available=True),
+            self.slot("ah-morning", "person-502", "دکتر سارا احمدی", "08:30", available=True),
+            self.slot("mh-morning", DOCTOR, "دکتر علی محمدی", "09:15", available=True),
+        ]
+        for day, slot in zip((tomorrow, day_after, day_after, day_after), upcoming):
+            slot["start_at"] = day + slot["start_at"][10:]
+        self.slots = upcoming[:-1]
+        self.write_schedule()
+
+        query = "از دکتر محمدی برای پس‌فردا صبح وقت خالی دارید؟"
+        _, empty = self.flow.turn({"business_id": BUSINESS, "message": query})
+        self.assertIn("صبحِ پس‌فردا با دکتر علی محمدی وقت خالی نداریم", empty)
+        self.assertNotIn("احمدی", empty)
+
+        self.slots.append(upcoming[-1])
+        self.write_schedule()
+        for variant in (query, "محمدی میخوام پس فردا صبح", "محمدی میخوام پسفردا صبح"):
+            with self.subTest(variant=variant):
+                self.assertTrue(is_reservation_inquiry(variant))
+                session, offer = self.flow.turn({"business_id": BUSINESS, "message": variant})
+                self.assertIn("۰۹:۱۵", offer)
+                self.assertIn("دکتر علی محمدی", offer)
+                _, payload = self.flow.turn({"session_id": session, "confirmed": True})
+                self.assertEqual(payload["json"][0]["date"], day_after)
+
+        session, _ = self.flow.turn({"business_id": BUSINESS, "message": "برای پس فردا صبح وقت خالی دارید؟"})
+        _, offer = self.flow.turn({"session_id": session, "message": "محمدی"})
+        self.assertIn("۰۹:۱۵", offer)
+        _, later = self.flow.turn({"session_id": session, "message": "ساعت ۱۵ چطور؟"})
+        self.assertIn("۱۵:۰۰", later)
+
     def test_unknown_surname_prompt_preserves_the_original_business(self):
         self.assertTrue(looks_like_surname("مهنازی"))
         self.assertFalse(looks_like_surname("کلینیک سعیدی"))
