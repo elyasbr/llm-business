@@ -51,10 +51,12 @@ _TIME_QUESTION = re.compile(
 _RELATIVE_DAY_WORDS = r"پس\s*فردا|امروز|فردا"
 _RELATIVE_DAY = re.compile(rf"\b(?:{_RELATIVE_DAY_WORDS})\b")
 _RELATIVE_DAYS = {"امروز": (0, "امروز"), "فردا": (1, "فردا"), "پسفردا": (2, "پس‌فردا")}
+_NEXT_WEEK_WORDS = r"هفته(?:ٔ|\s+ی)?\s+(?:آینده|بعد(?:ی)?|دیگه(?:\s*ای)?)"
+_NEXT_WEEK = re.compile(rf"\b{_NEXT_WEEK_WORDS}\b")
 _MORNING = re.compile(r"\bصبح\b(?!\s+بخیر\b)")
 _SHORT_BOOKING_REQUEST = re.compile(
     r"^(?:من\s+)?(?:(?:برای|دکتر|پزشک)\s+)*[آ-ی]{2,30}(?:\s+رو)?\s+"
-    rf"می\s*خوا(?:هم|م|ستم|ستیم|هیم|یم)\s+(?:برای\s+)?(?:{_RELATIVE_DAY_WORDS})\b"
+    rf"می\s*خوا(?:هم|م|ستم|ستیم|هیم|یم)\s+(?:برای\s+)?(?:{_RELATIVE_DAY_WORDS}|{_NEXT_WEEK_WORDS})\b"
 )
 _DAYS_INQUIRY = re.compile(
     r"\b(?:(?:چه|کدوم|کدام)\s+روز(?:ی|ا|ایی|ها|های|هایی)?(?:\s+\w+){0,4}\s+(?:وقت|نوبت)"
@@ -391,8 +393,10 @@ class ReservationFlow:
         asking_days = bool(_DAYS_INQUIRY.search(text) and not asking_price)
         clock = _CLOCK.search(text)
         relative_day = _RELATIVE_DAY.search(text)
+        next_week = bool(_NEXT_WEEK.search(text))
         morning = bool(_MORNING.search(text))
-        if not asking_price and (booking_requested or asking_days or clock or relative_day or morning or (waiting_for_doctor and text)):
+        if not asking_price and (booking_requested or asking_days or clock or relative_day or next_week
+                                 or morning or (waiting_for_doctor and text)):
             state["availability_only"] = True
         show_price = asking_price or not state.get("availability_only", False)
         if asking_days:
@@ -411,14 +415,16 @@ class ReservationFlow:
         slots = [slot for slot in schedule if slot.available and slot.slot_id not in booked_ids
                  and _slot_time(slot) not in booked_times and slot.start_at > datetime.now(slot.start_at.tzinfo)]
         scope = selection.get("business_id", state.get("business_id"))
+        reference_slot = next((slot for slot in schedule if scope is None or slot.business_id == scope), None) \
+            if relative_day or next_week else None
+        today = datetime.now(reference_slot.start_at.tzinfo).date() if reference_slot else None
         day_offset, day_label = _RELATIVE_DAYS["".join(relative_day.group().split())] if relative_day else (0, "")
         if (match := _DATE.search(text)):
             selection.setdefault("date", match.group())
         elif relative_day and "date" not in selection:
-            reference_slot = next((slot for slot in schedule if scope is None or slot.business_id == scope), None)
-            if reference_slot is not None:
-                selection["date"] = (datetime.now(reference_slot.start_at.tzinfo).date() + timedelta(days=day_offset)).isoformat()
-        else:
+            if today is not None:
+                selection["date"] = (today + timedelta(days=day_offset)).isoformat()
+        elif not next_week:
             listed_days = state.get("listed_days", [])
             if "reschedule" in state and not listed_days:
                 listed_days = list(dict.fromkeys(slot.start_at.date().isoformat() for slot in slots
@@ -426,6 +432,15 @@ class ReservationFlow:
                                                  and slot.doctor_id == selection.get("doctor_id", state.get("doctor_id"))))
             if listed_days and (chosen := _choose_listed_day(text, listed_days)):
                 selection.setdefault("date", chosen)
+        if next_week and today is not None:
+            # Python counts from Monday. The clinic's week starts on Saturday.
+            days_until_saturday = (5 - today.weekday()) % 7 or 7
+            selection["week_start"] = (today + timedelta(days=days_until_saturday)).isoformat()
+            selection.setdefault("date", None)
+            if not clock:
+                selection.setdefault("time", None)
+        elif selection.get("date") and state.get("week_start"):
+            selection["week_start"] = None
         if clock:
             hour, minute = (clock[1], clock[2] or "00") if clock[1] else (clock[3], clock[4])
             if int(hour) < 24 and int(minute) < 60:
@@ -449,7 +464,7 @@ class ReservationFlow:
         if asking_doctors:
             for key in ("doctor_id", "doctor_name", "slot_id", "offer", "list_days", "listed_days", "excluded_day"):
                 state.pop(key, None)
-            state.update({key: value for key, value in selection.items() if key in ("business_id", "date", "time", "morning")})
+            state.update({key: value for key, value in selection.items() if key in ("business_id", "date", "time", "morning", "week_start")})
             state["stage"] = "doctor"
             if scope is None and len({business for business, _ in directory}) > 1:
                 return "حتماً. پزشک‌های کدوم کلینیک رو براتون بگم؟"
@@ -482,7 +497,7 @@ class ReservationFlow:
                     state.pop(key, None)
                 if scope is not None:
                     state["business_id"] = scope
-                state.update({key: value for key, value in selection.items() if key in ("date", "time", "morning")})
+                state.update({key: value for key, value in selection.items() if key in ("date", "time", "morning", "week_start")})
                 state["stage"] = "doctor"
                 return "ببخشید، توی فهرست این کلینیک دکتری با این اسم پیدا نکردم. اسم کاملشون رو می‌گید؟"
 
@@ -537,10 +552,13 @@ class ReservationFlow:
                 return "جزئیات اون نوبت عوض شده. لطفاً ساعت دلخواهتون رو دوباره بگید."
             return "متأسفم، اون وقت دیگه خالی نیست. چه روز یا ساعت دیگه‌ای براتون مناسبه؟"
 
+        week_start = state.get("week_start")
+        week_end = (date.fromisoformat(week_start) + timedelta(days=7)).isoformat() if week_start else None
         relevant = [slot for slot in slots if (not state.get("business_id") or slot.business_id == state["business_id"])
                     and (not state.get("doctor_id") or slot.doctor_id == state["doctor_id"])
                     and (not state.get("slot_id") or slot.slot_id == state["slot_id"])
                     and (not state.get("date") or slot.start_at.date().isoformat() == state["date"])
+                    and (not week_start or week_start <= slot.start_at.date().isoformat() < week_end)
                     and (not state.get("morning") or slot.start_at.hour < 12)]
         if len({slot.business_id for slot in relevant}) > 1:
             return "برای کدوم درمانگاه وقت می‌خواید؟ لطفاً شناسهٔ درمانگاه رو بگید."
@@ -552,6 +570,11 @@ class ReservationFlow:
         if self.schedule is None:
             state["stage"] = "search"
             return "ببخشید، الان به برنامهٔ نوبت‌دهی دسترسی ندارم. لطفاً کمی بعد دوباره امتحان کنید."
+        if not relevant and (next_week or week_start) and doctor:
+            state["stage"] = "search"
+            state.pop("list_days", None)
+            when = "صبح‌های هفتهٔ آینده" if state.get("morning") else "هفتهٔ آینده"
+            return f"برای {when} با {doctor} وقت خالی نداریم. می‌خواید یه بازهٔ دیگه رو بررسی کنم؟"
         if listing_days:
             state.pop("list_days", None)
             state["stage"] = "search"

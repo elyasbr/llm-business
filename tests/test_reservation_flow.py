@@ -381,6 +381,39 @@ class ReservationTests(unittest.TestCase):
         _, later = self.flow.turn({"session_id": session, "message": "ساعت ۱۵ چطور؟"})
         self.assertIn("۱۵:۰۰", later)
 
+    def test_next_week_limits_availability_to_saturday_through_friday(self):
+        local = timezone(timedelta(hours=3, minutes=30))
+        today = datetime.now(local).date()
+        saturday = today + timedelta(days=(5 - today.weekday()) % 7 or 7)
+        friday = saturday + timedelta(days=6)
+        slots = [
+            (saturday - timedelta(days=1), self.slot("before-week", DOCTOR, "دکتر علی محمدی", "08:00", available=True)),
+            (saturday, self.slot("other-doctor", "person-502", "دکتر سارا احمدی", "08:30", available=True)),
+            (friday + timedelta(days=1), self.slot("after-week", DOCTOR, "دکتر علی محمدی", "09:00", available=True)),
+            (friday, self.slot("last-day", DOCTOR, "دکتر علی محمدی", "11:45", available=True)),
+            (saturday, self.slot("first-day", DOCTOR, "دکتر علی محمدی", "10:15", available=True)),
+        ]
+        for day, slot in slots:
+            slot["start_at"] = day.isoformat() + slot["start_at"][10:]
+        self.slots = [slot for _, slot in slots[:3]]
+        self.write_schedule()
+        question = "از دکتر محمدی هفتهٔ آینده وقت خالی دارید؟"
+        _, empty = self.flow.turn({"business_id": BUSINESS, "message": question})
+        self.assertIn("برای هفتهٔ آینده با دکتر علی محمدی وقت خالی نداریم", empty)
+
+        self.slots.append(slots[3][1])
+        self.write_schedule()
+        _, last = self.flow.turn({"business_id": BUSINESS, "message": question})
+        self.assertIn("۱۱:۴۵", last)
+
+        self.slots.append(slots[4][1])
+        self.write_schedule()
+        session, _ = self.flow.turn({"business_id": BUSINESS, "message": "هفته‌ی آینده وقت خالی دارید؟"})
+        _, first = self.flow.turn({"session_id": session, "message": "محمدی"})
+        self.assertIn("۱۰:۱۵", first)
+        _, payload = self.flow.turn({"session_id": session, "confirmed": True})
+        self.assertEqual(payload["json"][0]["date"], saturday.isoformat())
+
     def test_unknown_surname_prompt_preserves_the_original_business(self):
         self.assertTrue(looks_like_surname("مهنازی"))
         self.assertFalse(looks_like_surname("کلینیک سعیدی"))
