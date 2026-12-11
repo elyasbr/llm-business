@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 
+from knowledge_text import DoctorProfile, format_prices
 from reservation_flow import ReservationConflict, ReservationError, ReservationFlow, ScheduleError, is_reservation_inquiry
 
 
@@ -187,18 +188,29 @@ class ReservationTests(unittest.TestCase):
         def profiles(scope):
             self.assertEqual(scope, BUSINESS)
             return {
-                (BUSINESS, DOCTOR): ("دکتر علی محمدی", ("قلب و عروق", "داخلی")),
-                (BUSINESS, "person-502"): ("دکتر سارا احمدی", ("پوست و مو",)),
-                (BUSINESS, "person-503"): ("دکتر امید قاسمی", ()),
+                (BUSINESS, DOCTOR): DoctorProfile("دکتر علی محمدی", ("قلب و عروق", "داخلی"), "۳٬۵۰۰٬۰۰۰ ریال - ۱۱۰ دلار"),
+                (BUSINESS, "person-502"): DoctorProfile("دکتر سارا احمدی", ("پوست و مو",), "۲٬۸۰۰٬۰۰۰ ریال - ۸۰ دلار"),
+                (BUSINESS, "person-503"): DoctorProfile("دکتر امید قاسمی", (), ""),
             }
 
         self.flow.doctor_directory = profiles
         session, listing = self.flow.turn({"business_id": BUSINESS, "message": "چه دکترهایی دارید؟"})
-        self.assertIn("دکتر علی محمدی، تخصص قلب و عروق، داخلی", listing)
-        self.assertIn("دکتر سارا احمدی، تخصص پوست و مو", listing)
+        self.assertIn("دکتر علی محمدی، تخصص قلب و عروق، داخلی، هزینهٔ ویزیت ۳٬۵۰۰٬۰۰۰ ریال - ۱۱۰ دلار", listing)
+        self.assertIn("دکتر سارا احمدی، تخصص پوست و مو، هزینهٔ ویزیت ۲٬۸۰۰٬۰۰۰ ریال - ۸۰ دلار", listing)
         self.assertIn("دکتر امید قاسمی\n", listing)
         _, offer = self.flow.turn({"session_id": session, "message": "احمدی"})
         self.assertIn("دکتر سارا احمدی", offer)
+
+
+    def test_offer_shows_actual_slot_price_and_does_not_change_currency_values(self):
+        strategy = self.slots[-1]["strategy"]["reserve"]
+        strategy["cost"] = [{"price": "12000", "asset": "IRR"}, {"price": "10.50", "asset": "USD"}]
+        self.write_schedule()
+        session, offer = self.start()
+        self.assertIn("هزینهٔ این نوبت ۱۲٬۰۰۰ ریال - ۱۰٫۵۰ دلار", offer)
+        _, payload = self.flow.turn({"session_id": session, "confirmed": True})
+        self.assertEqual(payload["json"][0]["reserve"]["cost"], strategy["cost"])
+        self.assertEqual(format_prices([("EUR", "25"), ("USD", "1e999999"), ("USD", "۰")]), "۰ دلار")
 
     def test_generic_booking_requests_ask_for_a_doctor(self):
         for message in (

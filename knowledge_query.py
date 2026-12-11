@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
-from knowledge_text import contains_phrase, normalize_persian_text
+from knowledge_text import DoctorProfile, contains_phrase, doctor_label, format_prices, normalize_persian_text
 from knowledge_store import KnowledgeStore, embed_passages, embed_text
 
 
@@ -294,9 +294,30 @@ def _doctors_in_scope(store: KnowledgeStore, scope: str | None) -> Iterator[_Ent
         yield from (entity for entity in _document_entities(document) if entity.kind == "doctor")
 
 
-def doctor_directory(store: KnowledgeStore, scope: str | None) -> dict[tuple[str, str], tuple[str, tuple[str, ...]]]:
-    return {(entity.business["id"], entity.identifier): (entity.name, _strings(entity.data.get("specialty")))
-            for entity in _doctors_in_scope(store, scope)}
+def _asset_price(value: Any) -> str:
+    return format_prices(
+        (item["currency"], item["amount"]) for item in _records(value)
+        if isinstance(item.get("currency"), str) and type(item.get("amount")) in (int, float)
+    )
+
+
+def _visit_fees(asset: dict[str, Any]) -> str:
+    visits = []
+    for service in _records(asset.get("services")):
+        name = service.get("name")
+        if isinstance(name, str) and contains_phrase(_normalize(name), "ویزیت"):
+            price = _asset_price(service.get("price"))
+            if price:
+                visits.append((name, price))
+    if len(visits) == 1:
+        return visits[0][1]
+    return "، ".join(f"{name} {price}" for name, price in visits)
+
+
+def doctor_directory(store: KnowledgeStore, scope: str | None) -> dict[tuple[str, str], DoctorProfile]:
+    return {(entity.business["id"], entity.identifier): DoctorProfile(
+        entity.name, _strings(entity.data.get("specialty")), _visit_fees(entity.asset or {}),
+    ) for entity in _doctors_in_scope(store, scope)}
 
 
 def _exact_doctor_results(store: KnowledgeStore, text: str, scopes: tuple[str, ...] | None) -> list[dict[str, Any]]:
@@ -314,15 +335,11 @@ def _exact_doctor_results(store: KnowledgeStore, text: str, scopes: tuple[str, .
 
 def knowledge_message(hits: list[dict[str, Any]]) -> str:
     lines = []
-    units = {"IRR": "ریال", "USD": "دلار"}
-    digits = str.maketrans("0123456789,.", "۰۱۲۳۴۵۶۷۸۹٬٫")
     for hit in hits:
         data, asset = hit["data"], hit.get("asset") or {}
         label = hit["name"]
         if hit["type"] == "doctor":
-            specialty = "، ".join(_strings(data.get("specialty")))
-            if specialty:
-                label += f"، تخصص {specialty}"
+            label = doctor_label(label, _strings(data.get("specialty")), _visit_fees(asset))
         elif hit["type"] == "business":
             location = hit["business"].get("location", {})
             address = "، ".join((*_strings(location.get("city")), *_strings(location.get("address"))))
@@ -331,11 +348,9 @@ def knowledge_message(hits: list[dict[str, Any]]) -> str:
         elif hit["type"] == "service":
             if asset.get("doctor_name"):
                 label += f" نزد {asset['doctor_name']}"
-            prices = [f"{item['amount']:,}".translate(digits) + f" {units[item['currency']]}"
-                      for item in _records(asset.get("price"))
-                      if item.get("currency") in units and type(item.get("amount")) in (int, float)]
-            if prices:
-                label += "، " + " - ".join(prices)
+            price = _asset_price(asset.get("price"))
+            if price:
+                label += f"، {price}"
             parties = "، ".join(item["name"] for item in _records(asset.get("contract_parties"))
                                 if isinstance(item.get("name"), str))
             if parties:

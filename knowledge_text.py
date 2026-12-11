@@ -1,7 +1,9 @@
 """Text normalization used by the semantic result ranking."""
 
 import re
-from typing import Any
+from collections.abc import Iterable
+from decimal import Decimal, InvalidOperation
+from typing import Any, NamedTuple
 
 
 _DIGIT_TRANSLATION = str.maketrans(
@@ -23,3 +25,37 @@ def normalize_persian_text(text: Any) -> str:
 
 def contains_phrase(text: str, phrase: str) -> bool:
     return bool(re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", text))
+
+
+class DoctorProfile(NamedTuple):
+    name: str
+    specialties: tuple[str, ...]
+    visit_fees: str
+
+
+def format_prices(prices: Iterable[tuple[str, str | int | float]]) -> str:
+    units = {"IRR": "ریال", "USD": "دلار"}
+    digits = str.maketrans("0123456789,.", "۰۱۲۳۴۵۶۷۸۹٬٫")
+    labels = []
+    for asset, amount in prices:
+        if asset not in units:
+            continue
+        numeric_text = normalize_digits(amount).strip()
+        if isinstance(amount, str) and not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", numeric_text):
+            continue
+        try:
+            value = Decimal(numeric_text)
+        except InvalidOperation:
+            continue
+        if value.is_finite() and value >= 0:
+            labels.append(f"{value:,f}".translate(digits) + f" {units[asset]}")
+    return " - ".join(labels)
+
+
+def doctor_label(name: str, specialties: tuple[str, ...] = (), visit_fees: str = "") -> str:
+    parts = [name]
+    if specialties:
+        parts.append(f"تخصص {'، '.join(specialties)}")
+    if visit_fees:
+        parts.append(f"هزینهٔ ویزیت {visit_fees}")
+    return "، ".join(parts)

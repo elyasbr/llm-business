@@ -17,7 +17,7 @@ from typing import Any
 
 from jdatetime import date as jalali_date
 
-from knowledge_text import normalize_persian_text
+from knowledge_text import DoctorProfile, doctor_label, format_prices, normalize_persian_text
 
 
 _YES = {
@@ -96,7 +96,7 @@ class Slot:
 class ReservationFlow:
     def __init__(
         self, database: Path, schedule: Path | None,
-        doctor_directory: Callable[[str | None], dict[tuple[str, str], tuple[str, tuple[str, ...]]]] | None = None,
+        doctor_directory: Callable[[str | None], dict[tuple[str, str], DoctorProfile]] | None = None,
     ) -> None:
         self.database = database
         self.schedule = schedule
@@ -305,13 +305,12 @@ class ReservationFlow:
         directory = {(slot.business_id, slot.doctor_id): slot.doctor_name for slot in schedule
                      if scope is None or slot.business_id == scope}
         asking_doctors = bool(_DOCTOR_LIST_INQUIRY.search(text) and not _PRICE_INQUIRY.search(text))
-        specialties = {}
+        profiles = {}
         if self.doctor_directory is not None and (
             asking_doctors or ("doctor_id" not in selection and (waiting_for_doctor or not state.get("doctor_id") or _DOCTOR_TITLE.search(text)))
         ):
             profiles = self.doctor_directory(scope)
-            specialties = {key: fields[1] for key, fields in profiles.items()}
-            directory = {**{key: fields[0] for key, fields in profiles.items()}, **directory}
+            directory = {**{key: profile.name for key, profile in profiles.items()}, **directory}
 
         if asking_doctors:
             for key in ("doctor_id", "doctor_name", "slot_id", "offer", "list_days", "listed_days"):
@@ -324,8 +323,8 @@ class ReservationFlow:
                 return "متأسفم، فهرست پزشک‌های این کلینیک الان در دسترسم نیست."
             labels = []
             for key, name in directory.items():
-                fields = "، ".join(specialties.get(key, ()))
-                labels.append(f"{name}، تخصص {fields}" if fields else name)
+                profile = profiles.get(key)
+                labels.append(doctor_label(name, profile.specialties, profile.visit_fees) if profile else name)
             names = "\n".join(dict.fromkeys(labels))
             return f"سلام، پزشک‌های این کلینیک این‌ها هستن.\n{names}\nبرای کدوم دکتر نوبت می‌خواید؟"
 
@@ -388,7 +387,7 @@ class ReservationFlow:
             return payload
 
         if stage in _OFFER_STAGES and offer is not None:
-            return f"برای {offer.label} وقت داریم. همین وقت رو براتون ثبت کنم؟"
+            return _offer_prompt(offer)
         if stage in _OFFER_STAGES:
             state.pop("offer", None)
             state.pop("slot_id", None)
@@ -438,7 +437,14 @@ class ReservationFlow:
         prefix = ""
         if requested and exact is None:
             prefix = f"متأسفم، برای ساعت {_display_time(requested)} با {offer.doctor_name} وقت خالی نداریم. "
-        return f"{prefix}برای {offer.label} وقت داریم. همین وقت رو براتون ثبت کنم؟"
+        return prefix + _offer_prompt(offer)
+
+
+def _offer_prompt(offer: Slot) -> str:
+    costs = offer.strategy["reserve"]["cost"] if offer.strategy is not None else []
+    price = format_prices((item["asset"], item["price"]) for item in costs)
+    price_line = f" هزینهٔ این نوبت {price} است." if price else ""
+    return f"برای {offer.label} وقت داریم.{price_line} همین وقت رو براتون ثبت کنم؟"
 
 
 def _display_date(value: date) -> str:
