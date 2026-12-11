@@ -56,6 +56,7 @@ class ReservationTests(unittest.TestCase):
         self.assertIn("دکتر علی محمدی", prompt)
         self.assertNotIn("احمدی", prompt)
         self.assertIn("همین وقت رو براتون ثبت کنم؟", prompt)
+        self.assertIn("۱۳ دی ۱۴۷۷", prompt)
 
         _, payload = self.flow.turn({"session_id": session, "confirmed": True})
         self.assertEqual(payload["request_id"], session)
@@ -195,15 +196,15 @@ class ReservationTests(unittest.TestCase):
         message = "دکتر محمدی چه روزایی وقت داره؟"
         self.assertTrue(is_reservation_inquiry(message))
         session, days = self.flow.turn({"business_id": BUSINESS, "message": message})
-        self.assertIn("۲ ژانویه", days)
-        self.assertIn("۴ ژانویه", days)
-        self.assertNotIn("۶ ژانویه", days)
+        self.assertIn("۱۳ دی ۱۴۷۷", days)
+        self.assertIn("۱۵ دی ۱۴۷۷", days)
+        self.assertNotIn("۱۷ دی ۱۴۷۷", days)
         self.assertIn("دکتر علی محمدی", days)
         with self.assertRaises(ReservationConflict):
             self.flow.save_booking(session)
-        _, offer = self.flow.turn({"session_id": session, "message": "۴ ژانویه"})
+        _, offer = self.flow.turn({"session_id": session, "message": "۱۵ دی ۱۴۷۷"})
         self.assertIn("۰۹:۰۰", offer)
-        self.assertIn("۴ ژانویه", offer)
+        self.assertIn("۱۵ دی ۱۴۷۷", offer)
 
     def test_days_query_asks_for_doctor_and_excludes_a_saved_slot(self):
         booking_id, _ = self.start()
@@ -240,6 +241,8 @@ class ReservationTests(unittest.TestCase):
         self.assertTrue(created)
         self.assertEqual(saved["status"], "BOOKED")
         self.assertIn("نوبت‌تون", saved["message"])
+        self.assertIn("۱۳ دی ۱۴۷۷", saved["message"])
+        self.assertEqual(saved["json"][0]["date"], DAY)
         reopened = ReservationFlow(self.database, self.schedule)
         self.assertEqual(reopened.save_booking(session), (saved, False))
         _, available = reopened.turn({"appointment": self.selection()})

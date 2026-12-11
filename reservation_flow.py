@@ -15,6 +15,8 @@ from math import isfinite
 from pathlib import Path
 from typing import Any
 
+from jdatetime import date as jalali_date
+
 from knowledge_text import normalize_persian_text
 
 
@@ -28,7 +30,7 @@ _NO = {
 }
 _SELECTION_FIELDS = ("business_id", "doctor_id", "date", "time", "slot_id")
 _PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
-_MONTHS = ("ژانویه", "فوریه", "مارس", "آوریل", "مه", "ژوئن", "ژوئیه", "اوت", "سپتامبر", "اکتبر", "نوامبر", "دسامبر")
+_JALALI_MONTHS = ("فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور", "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند")
 _WEEKDAYS = ("دوشنبه", "سه‌شنبه", "چهارشنبه", "پنج‌شنبه", "جمعه", "شنبه", "یک‌شنبه")
 _CLOCK = re.compile(r"ساعت\s*(\d{1,2})(?::(\d{2}))?(?![\d:])|(?<!\d)(\d{1,2}):(\d{2})(?!\d)")
 _DOCTOR_TITLE = re.compile(r"\b(?:دکتر|doctor|dr)\s+(?!(?:برای|چه|کدام|در|دارید|می|میخوا\w*)\b)\w+")
@@ -412,15 +414,23 @@ class ReservationFlow:
 
 
 def _display_date(value: date) -> str:
-    return f"{value.day} {_MONTHS[value.month - 1]} {value.year}".translate(_PERSIAN_DIGITS)
+    iranian_date = jalali_date.fromgregorian(date=value)
+    return f"{iranian_date.day} {_JALALI_MONTHS[iranian_date.month - 1]} {iranian_date.year}".translate(_PERSIAN_DIGITS)
 
 
 def _choose_listed_day(text: str, values: list[str]) -> str | None:
-    days = [date.fromisoformat(value) for value in values]
-    weekday_text = text.split("،", 1)[0].removeprefix("روز ").removesuffix(" لطفا").strip("؟.! ")
-    matches = [day for day in days if normalize_persian_text(_WEEKDAYS[day.weekday()]).replace(" ", "") == weekday_text.replace(" ", "")
-               or re.search(rf"(?<!\w){day.day}\s+{_MONTHS[day.month - 1]}(?!\w)", text)]
-    return matches[0].isoformat() if len(matches) == 1 else None
+    weekday_text = text.split("،", 1)[0].removeprefix("روز ").removesuffix(" لطفا").strip("؟.! ").replace(" ", "")
+    matches = []
+    for value in values:
+        day = date.fromisoformat(value)
+        iranian_date = jalali_date.fromgregorian(date=day)
+        month = _JALALI_MONTHS[iranian_date.month - 1]
+        spoken_date = re.search(rf"(?<!\w){iranian_date.day}\s+{month}(?!\w)(?:\s+([0-9]{{4}}))?", text)
+        numeric_date = re.search(rf"(?<!\d){iranian_date.year}/0?{iranian_date.month}/0?{iranian_date.day}(?!\d)", text)
+        weekday = normalize_persian_text(_WEEKDAYS[day.weekday()]).replace(" ", "")
+        if weekday == weekday_text or numeric_date or (spoken_date and spoken_date.group(1) in (None, str(iranian_date.year))):
+            matches.append(value)
+    return matches[0] if len(matches) == 1 else None
 
 
 def _display_time(value: str) -> str:
