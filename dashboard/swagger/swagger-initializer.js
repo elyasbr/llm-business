@@ -8,7 +8,7 @@ function isLocalConversation(resource) {
   return url.origin === window.location.origin && conversationPaths.has(url.pathname);
 }
 
-SwaggerUIBundle({
+const ui = SwaggerUIBundle({
   dom_id: "#swagger-ui",
   url: "/api/v1/knowledge/openapi.json",
   deepLinking: true,
@@ -16,6 +16,12 @@ SwaggerUIBundle({
   defaultModelsExpandDepth: -1,
   persistAuthorization: false,
   validatorUrl: null,
+  onComplete() {
+    const isLoopback = ["127.0.0.1", "localhost", "[::1]"].includes(window.location.hostname);
+    if (isLoopback && ui.specSelectors.specJson().get("x-local-patient-demo") === true) {
+      ui.preauthorizeApiKey("PatientApiKeyAuth", "clinic-patient-demo-key");
+    }
+  },
   requestInterceptor(request) {
     const url = new URL(request.url, window.location.href);
     const isBooking = url.origin === window.location.origin && url.pathname === bookingPath;

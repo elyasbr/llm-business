@@ -76,6 +76,8 @@ class KnowledgeServer(ThreadingHTTPServer):
         self.api_key = api_key
         self.model_status = "MODEL_LOADING"
         self.openapi = json.loads((_ASSET_DIR / "knowledge.openapi.json").read_text(encoding="utf-8"))
+        if demo_seed and patients and patient_api_key == "clinic-patient-demo-key":
+            self.openapi["x-local-patient-demo"] = True
         super().__init__(address, KnowledgeHandler)
         Thread(target=self._prepare_model, name="embedding-model", daemon=True).start()
 
