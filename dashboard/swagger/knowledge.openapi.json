@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "API پایگاه دانش معنایی کلینیک",
-    "version": "2.7.0",
+    "version": "2.8.0",
     "description": "سند JSON همراه Embedding در **ChromaDB** ذخیره می‌شود. **Knowledge Query** سؤال Exon را می‌گیرد و اطلاعات مرتبط و Action پیشنهادی را برمی‌گرداند. نمونهٔ کلینیک تخصصی مهر برای ثبت و آزمایش آماده است. وضعیت مدل را قبل از ثبت در [/readyz](/readyz) بررسی کنید."
   },
   "servers": [{"url":"/","description":"سرور فعلی"}],
@@ -351,6 +351,107 @@
         }
       }
     },
+    "/api/v1/reservation/reschedule": {
+      "post": {
+        "tags": [
+          "رزرو نوبت"
+        ],
+        "operationId": "startReschedule",
+        "summary": "شروع اصلاح نوبت ثبت‌شده",
+        "description": "کد پیگیری نوبت قبلی را در booking_id بفرستید. در ادامه به Knowledge Query یا ادامهٔ مکالمهٔ نوبت‌دهی، X-Reservation-Session جدید و زمان دلخواه را بفرستید. پس از تأیید، request_id جدید را به ثبت نهایی نوبت بدهید.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "booking_id"
+                ],
+                "properties": {
+                  "booking_id": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{32}$",
+                    "description": "کد پیگیری نوبت قبلی که در ثبت اولیه به عنوان request_id برگردانده شد."
+                  }
+                }
+              },
+              "examples": {
+                "start_reschedule": {
+                  "summary": "کد پیگیری رزرو قبلی",
+                  "value": {
+                    "booking_id": "0123456789abcdef0123456789abcdef"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "پرسیدن زمان جدید یا درخواست دوبارهٔ کد پیگیری.",
+            "headers": {
+              "X-Reservation-Session": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextResponse"
+                },
+                "example": {
+                  "action": "TEXT",
+                  "message": "ببخشید که نوبت درست ثبت نشده. چه روز یا ساعتی براتون بهتره؟"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "درخواست یا شناسهٔ مکالمه نامعتبر است.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "کلید دسترسی معتبر نیست.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "بدنه بیش از حد مجاز است.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "برنامهٔ نوبت‌دهی در دسترس نیست.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/reservation/bookings": {
       "post": {
         "tags": [
@@ -358,7 +459,7 @@
         ],
         "operationId": "saveReservation",
         "summary": "ثبت نهایی نوبت",
-        "description": "بعد از تأیید وقت در Knowledge Query یا ادامهٔ مکالمهٔ نوبت‌دهی، request_id را از پاسخ BOOK_APPOINTMENT بگیرید و اینجا بفرستید. در دموی Swagger، اگر همین تب را نگه دارید، نمونهٔ مرحلهٔ ۴ خودکار از شناسهٔ آخرین مکالمه استفاده می‌کند. اولین ثبت ۲۰۱ و تکرار همان درخواست ۲۰۰ برمی‌گرداند.",
+        "description": "بعد از تأیید وقت در Knowledge Query یا ادامهٔ مکالمهٔ نوبت‌دهی، request_id را از پاسخ BOOK_APPOINTMENT بگیرید و اینجا بفرستید. در دموی Swagger، اگر همین تب را نگه دارید، نمونهٔ مرحلهٔ ۴ خودکار از شناسهٔ آخرین مکالمه استفاده می‌کند. اولین ثبت ۲۰۱ و تکرار همان درخواست ۲۰۰ برمی‌گرداند. در اصلاح نوبت، همین عملیات وقت جدید را جایگزین می‌کند و وضعیت RESCHEDULED می‌دهد.",
         "requestBody": {
           "required": true,
           "content": {
@@ -518,7 +619,7 @@
         ],
         "operationId": "queryKnowledge",
         "summary": "Knowledge Query | جست‌وجوی اطلاعات و مکالمهٔ نوبت‌دهی",
-        "description": "در نمونهٔ ۱ از سرویس نوبت بخواهید تا بپرسد برای کدام پزشک. نمونهٔ ۲ نام پزشک را در همان مکالمه می‌فرستد. نمونهٔ ۳ وقت پیشنهادی را تأیید می‌کند. برای ذخیرهٔ نهایی، در بخش «رزرو نوبت» عملیات «ثبت نهایی نوبت» (POST /api/v1/reservation/bookings) را باز کنید و request_id را بفرستید. برای دیدن روزهای خالی یک پزشک، نمونهٔ «دکتر محمدی چه روزایی وقت داره؟» را اجرا کنید.",
+        "description": "در نمونهٔ ۱ از سرویس نوبت بخواهید تا بپرسد برای کدام پزشک. نمونهٔ ۲ نام پزشک را در همان مکالمه می‌فرستد. نمونهٔ ۳ وقت پیشنهادی را تأیید می‌کند. برای ذخیرهٔ نهایی، در بخش «رزرو نوبت» عملیات «ثبت نهایی نوبت» (POST /api/v1/reservation/bookings) را باز کنید و request_id را بفرستید. برای دیدن روزهای خالی یک پزشک، نمونهٔ «دکتر محمدی چه روزایی وقت داره؟» را اجرا کنید. برای گزارش ثبت اشتباه یا جابه‌جایی نوبت، بگویید «نوبت منو اشتباهی ثبت کردی».",
         "requestBody": {
           "required": true,
           "content": {
@@ -690,6 +791,20 @@
                   "summary": "احوال‌پرسی | سلام",
                   "value": {
                     "query": "سلام"
+                  }
+                },
+                "report_reservation_mistake": {
+                  "summary": "اصلاح | گزارش ثبت اشتباه نوبت",
+                  "value": {
+                    "query": "نوبت منو اشتباهی ثبت کردی",
+                    "session_id": "0123456789abcdef0123456789abcdef"
+                  }
+                },
+                "choose_new_appointment": {
+                  "summary": "اصلاح | درخواست یک روز دیگر",
+                  "value": {
+                    "query": "۱۵ دی ۱۴۰۸",
+                    "session_id": "0123456789abcdef0123456789abcdef"
                   }
                 }
               }
@@ -1133,6 +1248,11 @@
             "type": "string",
             "pattern": "^[a-f0-9]{32}$",
             "description": "شناسهٔ ثابت برای تشخیص تکرار همین درخواست."
+          },
+          "booking_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "description": "کد پیگیری نوبت قبلی که در ثبت اولیه به عنوان request_id برگردانده شد."
           }
         }
       },
@@ -1167,7 +1287,8 @@
           "status": {
             "type": "string",
             "enum": [
-              "BOOKED"
+              "BOOKED",
+              "RESCHEDULED"
             ]
           },
           "message": {
@@ -1180,6 +1301,11 @@
               "$ref": "#/components/schemas/ReservationStrategy"
             },
             "description": "آرایهٔ رزرو برای سامانهٔ مقصد. این مکالمه یک نوبت را تأیید می‌کند."
+          },
+          "booking_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "description": "کد پیگیری نوبت قبلی که در ثبت اولیه به عنوان request_id برگردانده شد."
           }
         }
       },
@@ -1300,6 +1426,11 @@
           "confirmed": {
             "type": "boolean",
             "description": "پس از سؤال تأیید، true نوبت نمایش‌داده‌شده را تأیید و false مکالمه را لغو می‌کند. session_id الزامی است."
+          },
+          "booking_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "description": "کد پیگیری نوبت قبلی که در ثبت اولیه به عنوان request_id برگردانده شد."
           }
         }
       },
@@ -1395,6 +1526,11 @@
           "confirmed": {
             "type": "boolean",
             "description": "پس از سؤال تأیید، true نوبت نمایش‌داده‌شده را تأیید و false مکالمه را لغو می‌کند. session_id الزامی است."
+          },
+          "booking_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "description": "کد پیگیری نوبت قبلی که در ثبت اولیه به عنوان request_id برگردانده شد."
           }
         },
         "anyOf": [
@@ -1412,6 +1548,11 @@
             "required": [
               "session_id",
               "confirmed"
+            ]
+          },
+          {
+            "required": [
+              "booking_id"
             ]
           }
         ]

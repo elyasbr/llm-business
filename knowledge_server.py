@@ -46,6 +46,7 @@ _ASSET_DIR = Path(__file__).resolve().parent / "dashboard" / "swagger"
 _API_PREFIX = "/api/v1/knowledge"
 _RESERVATION_TURN = "/api/v1/reservation/turn"
 _RESERVATION_BOOKINGS = "/api/v1/reservation/bookings"
+_RESERVATION_RESCHEDULE = "/api/v1/reservation/reschedule"
 _PATIENTS_PATH = "/api/v1/patients"
 _METHODS = "GET, POST, PUT, DELETE, OPTIONS"
 _MODEL_MESSAGES = {
@@ -237,7 +238,7 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
             )
 
     def _handle_query(self, body: dict[str, Any]) -> None:
-        structured = "appointment" in body or "confirmed" in body
+        structured = "appointment" in body or "confirmed" in body or "booking_id" in body
         text = body.get("query", "" if structured else None)
         if not isinstance(text, str) or len(text.strip()) > MAX_QUERY_LENGTH or (
             ("query" in body or not structured) and not any(ch.isalnum() for ch in text)
@@ -291,7 +292,7 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
         headers["Content-Disposition"] = 'attachment; filename="reservation.json"'
         self._send_json({
             "action": "BOOK_APPOINTMENT",
-            "message": "باشه، الان نوبت رو براتون ثبت می‌کنم.",
+            "message": "باشه، الان وقتتون رو عوض می‌کنم." if "booking_id" in message else "باشه، الان نوبت رو براتون ثبت می‌کنم.",
             **message,
         }, status, headers=headers)
 
@@ -329,6 +330,9 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
                 self._send_reservation(HTTPStatus.SERVICE_UNAVAILABLE, "ببخشید، الان نتونستم نوبت رو ثبت کنم. لطفاً دوباره امتحان کنید.")
             else:
                 self._send_json(booking, HTTPStatus.CREATED if created else HTTPStatus.OK)
+            return
+        if path == _RESERVATION_RESCHEDULE and "booking_id" not in body:
+            self._send_reservation(HTTPStatus.BAD_REQUEST, "لطفاً کد پیگیری رزرو رو در booking_id بفرستید.")
             return
         self._reply_to_reservation(body)
 
@@ -411,7 +415,7 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
         if path == _PATIENTS_PATH or path.startswith(f"{_PATIENTS_PATH}/"):
             self._handle_patients(path)
             return
-        if path in {_RESERVATION_TURN, _RESERVATION_BOOKINGS}:
+        if path in {_RESERVATION_TURN, _RESERVATION_BOOKINGS, _RESERVATION_RESCHEDULE}:
             self._handle_reservation(path)
             return
         if path.startswith(f"{_API_PREFIX}/"):

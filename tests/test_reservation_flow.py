@@ -318,6 +318,84 @@ class ReservationTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             self.assertCountEqual(pool.map(save_status, requests), ["BOOKED", "CONFLICT"])
 
+    def saved_with_alternatives(self):
+        for hour in ("11:00", "12:00"):
+            self.slots.append(self.slot(f"alternative-{hour}", DOCTOR, "دکتر علی محمدی", hour, available=True))
+        self.write_schedule()
+        booking, _ = self.start()
+        self.flow.turn({"session_id": booking, "confirmed": True})
+        original, _ = self.flow.save_booking(booking)
+        return booking, original
+
+    def choose_new_time(self, correction, time):
+        _, offer = self.flow.turn({"session_id": correction, "appointment": self.selection(time=time)})
+        self.assertIn("وقت قبلی‌تون رو با همین ساعت عوض کنم؟", offer)
+        return self.flow.turn({"session_id": correction, "confirmed": True})[1]
+
+    def test_reported_mistake_can_move_booking_without_creating_a_second_booking(self):
+        booking, original = self.saved_with_alternatives()
+        phrase = "نوبت منو اشتباهی ثبت کردی"
+        self.assertTrue(is_reservation_inquiry(phrase))
+        correction, prompt = self.flow.turn({"session_id": booking, "message": phrase})
+        self.assertNotEqual(correction, booking)
+        self.assertIn("چه روز یا ساعتی براتون بهتره", prompt)
+        with self.assertRaises(ReservationConflict):
+            self.flow.save_booking(correction)
+        confirmed = self.choose_new_time(correction, "11:00")
+        self.assertEqual(confirmed["booking_id"], booking)
+        self.assertEqual(self.flow.save_booking(booking), (original, False))
+        changed, created = self.flow.save_booking(correction)
+        self.assertTrue(created)
+        self.assertEqual(changed["status"], "RESCHEDULED")
+        self.assertEqual(changed["json"][0]["timeTemplate"]["time"], 1100)
+        self.assertIn("وقتتون عوض شد", changed["message"])
+        self.assertEqual(self.flow.save_booking(correction), (changed, False))
+        self.assertEqual(self.flow.save_booking(booking)[0]["json"], changed["json"])
+        with closing(sqlite3.connect(self.database)) as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM reservation_bookings").fetchone()[0], 1)
+        _, offer = self.flow.turn({"appointment": self.selection(time="10:30")})
+        self.assertIn("ساعت ۱۰:۳۰", offer)
+
+    def test_correction_can_find_an_existing_booking_by_reference(self):
+        booking, _ = self.saved_with_alternatives()
+        session, prompt = self.flow.turn({"message": "نوبتم رو عوض کنید"})
+        self.assertIn("کد پیگیری", prompt)
+        session_again, prompt = self.flow.turn({"session_id": session, "message": booking})
+        self.assertEqual(session_again, session)
+        self.assertIn("چه روز یا ساعتی", prompt)
+
+    def test_declining_correction_preserves_the_original_booking(self):
+        booking, original = self.saved_with_alternatives()
+        correction, _ = self.flow.turn({"booking_id": booking})
+        self.flow.turn({"session_id": correction, "appointment": self.selection(time="11:00")})
+        _, prompt = self.flow.turn({"session_id": correction, "confirmed": False})
+        self.assertIn("نوبت قبلی‌تون سر جاش می‌مونه", prompt)
+        self.assertEqual(self.flow.save_booking(booking), (original, False))
+        with self.assertRaises(ReservationConflict):
+            self.flow.save_booking(correction)
+
+    def test_correction_failure_does_not_remove_original_slot(self):
+        booking, original = self.saved_with_alternatives()
+        correction, _ = self.flow.turn({"booking_id": booking})
+        self.choose_new_time(correction, "11:00")
+        competitor, _ = self.flow.turn({"appointment": self.selection(time="11:00")})
+        self.flow.turn({"session_id": competitor, "confirmed": True})
+        self.flow.save_booking(competitor)
+        with self.assertRaisesRegex(ReservationConflict, "نوبت قبلی‌تون سر جاشه"):
+            self.flow.save_booking(correction)
+        self.assertEqual(self.flow.save_booking(booking), (original, False))
+
+    def test_second_correction_based_on_an_old_revision_cannot_override_the_first(self):
+        booking, _ = self.saved_with_alternatives()
+        first, _ = self.flow.turn({"booking_id": booking})
+        second, _ = self.flow.turn({"booking_id": booking})
+        self.choose_new_time(first, "11:00")
+        self.choose_new_time(second, "12:00")
+        self.flow.save_booking(first)
+        with self.assertRaises(ReservationConflict):
+            self.flow.save_booking(second)
+        self.assertEqual(self.flow.save_booking(booking)[0]["json"][0]["timeTemplate"]["time"], 1100)
+
     def test_legacy_patient_fields_are_not_persisted_by_new_requests(self):
         session, _ = self.flow.turn({"appointment": self.selection(), "patient": {"full_name": "Legacy Input"}})
         _, confirmed = self.flow.turn({"session_id": session, "confirmed": True})

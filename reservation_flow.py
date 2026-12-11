@@ -53,6 +53,12 @@ _DOCTOR_LIST_INQUIRY = re.compile(
     r"\b(?:(?:چه|کدوم|کدام)\s+(?:دکتر|پزشک)(?:\s*(?:ها(?:یی)?|ا(?:یی)?)|ان)\b"
     r"|(?:لیست|فهرست|اسم)\s+(?:دکتر|پزشک)(?:\s*(?:ها(?:یی)?|ا(?:یی)?)|ان)?\b)"
 )
+_RESCHEDULE_REQUEST = re.compile(
+    r"\b(?:وقت|نوبت|رزرو)(?:م|مو|مون)?(?=\W|$)"
+    r"(?:(?![.!؟?]).){0,65}\b(?:اشتباه\w*|عوض|جابه\s*جا|تغییر|اصلاح)\b"
+    r"|\b(?:اصلاح|تغییر|جابه\s*جایی)\s+(?:وقت|نوبت|رزرو)\b"
+)
+_REQUEST_ID = re.compile(r"[a-f0-9]{32}")
 _PRICE_INQUIRY = re.compile(r"\b(?:قیمت|هزینه|تعرفه)\b")
 _SESSION_TTL = 24 * 60 * 60
 
@@ -71,10 +77,10 @@ class ScheduleError(RuntimeError):
 
 def is_reservation_inquiry(message: str) -> bool:
     text = normalize_persian_text(message)
-    return bool(not _PRICE_INQUIRY.search(text) and (
+    return bool(_RESCHEDULE_REQUEST.search(text) or (not _PRICE_INQUIRY.search(text) and (
         _BOOKING_REQUEST.search(text) or _BOOKING_INQUIRY.search(text) or _DAYS_INQUIRY.search(text)
         or _DOCTOR_LIST_INQUIRY.search(text) or _CLOCK.search(text)
-    ))
+    )))
 
 
 @dataclass(frozen=True)
@@ -102,7 +108,8 @@ class ReservationFlow:
         self.schedule = schedule
         self.doctor_directory = doctor_directory
         self.database.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self.database)) as connection, connection:
+        with closing(sqlite3.connect(self.database, timeout=10)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
             connection.execute("CREATE TABLE IF NOT EXISTS reservation_sessions (id TEXT PRIMARY KEY, expires INTEGER NOT NULL, state TEXT NOT NULL)")
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS reservation_bookings (
@@ -112,7 +119,17 @@ class ReservationFlow:
                     doctor_id TEXT NOT NULL,
                     starts_at REAL NOT NULL,
                     response TEXT NOT NULL,
+                    revision INTEGER NOT NULL DEFAULT 0,
                     UNIQUE (business_id, doctor_id, starts_at)
+                )
+            """)
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(reservation_bookings)")}
+            if "revision" not in columns:
+                connection.execute("ALTER TABLE reservation_bookings ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS reservation_reschedules (
+                    request_id TEXT PRIMARY KEY,
+                    response TEXT NOT NULL
                 )
             """)
             connection.execute("CREATE INDEX IF NOT EXISTS reservation_bookings_time ON reservation_bookings (starts_at)")
@@ -152,8 +169,11 @@ class ReservationFlow:
 
     def turn(self, body: dict[str, Any]) -> tuple[str, str | dict[str, Any]]:
         session_id = body.get("session_id")
-        if "session_id" in body and (not isinstance(session_id, str) or not re.fullmatch(r"[a-f0-9]{32}", session_id)):
+        if "session_id" in body and (not isinstance(session_id, str) or not _REQUEST_ID.fullmatch(session_id)):
             raise ReservationError("شناسهٔ مکالمه معتبر نیست.")
+        booking_id = body.get("booking_id")
+        if "booking_id" in body and (not isinstance(booking_id, str) or not _REQUEST_ID.fullmatch(booking_id)):
+            raise ReservationError("لطفاً کد پیگیری رزرو رو بررسی کنید و دوباره بفرستید.")
         message = body.get("message", "")
         if not isinstance(message, str) or len(message) > 2000:
             raise ReservationError("message باید متن با حداکثر ۲۰۰۰ نویسه باشد.")
@@ -194,42 +214,83 @@ class ReservationFlow:
             connection.execute("BEGIN IMMEDIATE")
             now = int(time.time())
             connection.execute("DELETE FROM reservation_sessions WHERE expires <= ?", (now,))
-            if session_id:
-                row = connection.execute("SELECT state FROM reservation_sessions WHERE id = ?", (session_id,)).fetchone()
-                if row is None:
-                    raise ReservationError("مکالمه پیدا نشد یا منقضی شده است.")
-                state = json.loads(row[0])
+            row = connection.execute("SELECT state FROM reservation_sessions WHERE id = ?", (session_id,)).fetchone() if session_id else None
+            state = json.loads(row[0]) if row else {"stage": "search"}
+            correction = bool(booking_id or _RESCHEDULE_REQUEST.search(normalize_persian_text(message)))
+            response = None
+            if state["stage"] == "reschedule_reference" and decision in _NO:
+                state, response = {"stage": "reschedule_cancelled"}, "باشه، نوبت قبلی‌تون سر جاش می‌مونه."
+            elif (correction and "reschedule" not in state) or state["stage"] == "reschedule_reference":
+                if state["stage"] == "reschedule_reference":
+                    candidate = normalize_persian_text(message).strip(" .!؟?،؛…")
+                    reference = booking_id or (candidate if _REQUEST_ID.fullmatch(candidate) else None)
+                else:
+                    reference = booking_id or session_id
+                    session_id = uuid.uuid4().hex
+                scope = selection.get("business_id", state.get("business_id"))
+                state, response = self._start_reschedule(connection, reference, scope, now)
+            elif session_id and row is None:
+                raise ReservationError("این گفت‌وگو پیدا نشد یا مهلتش گذشته. لطفاً دوباره شروع کنید.")
+
+            if session_id is None:
+                session_id = uuid.uuid4().hex
+            if response is None:
+                if "reschedule" in state and (
+                    ("business_id" in selection and selection["business_id"] != state.get("business_id"))
+                    or (booking_id and booking_id != state["reschedule"]["booking_id"])
+                ):
+                    raise ReservationError("برای اصلاح یک رزرو دیگه، لطفاً گفت‌وگوی تازه‌ای شروع کنید.")
                 for key in ("full_name", "national_id", "mobile"):
                     state.pop(key, None)
                 if "payload" in state:
                     state["payload"].pop("patient", None)
-            else:
-                session_id = uuid.uuid4().hex
-                state = {"stage": "search"}
-            booked = connection.execute(
-                "SELECT slot_id, business_id, doctor_id, starts_at FROM reservation_bookings WHERE starts_at >= ?", (now,),
-            ).fetchall()
-            booked_ids = {row[0] for row in booked}
-            booked_times = {row[1:] for row in booked}
-            response = self._advance(
-                state, session_id, message, decision, {key: value.strip() for key, value in selection.items()},
-                booked_ids, booked_times,
-            )
+                booked = connection.execute(
+                    "SELECT slot_id, business_id, doctor_id, starts_at FROM reservation_bookings WHERE starts_at >= ?", (now,),
+                ).fetchall()
+                booked_ids = {row[0] for row in booked}
+                booked_times = {row[1:] for row in booked}
+                response = self._advance(
+                    state, session_id, message, decision, {key: value.strip() for key, value in selection.items()},
+                    booked_ids, booked_times,
+                )
             connection.execute(
                 "INSERT INTO reservation_sessions VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET expires=excluded.expires, state=excluded.state",
                 (session_id, now + _SESSION_TTL, json.dumps(state, ensure_ascii=False)),
             )
         return session_id, response
 
+    def _start_reschedule(
+        self, connection: sqlite3.Connection, reference: str | None, scope: str | None, now: int,
+    ) -> tuple[dict[str, Any], str]:
+        row = connection.execute("""
+            SELECT business_id, doctor_id, revision FROM reservation_bookings
+            WHERE request_id = ? AND starts_at > ?
+        """, (reference, now)).fetchone() if reference else None
+        if row is not None and (scope is None or row[0] == scope):
+            business_id, doctor_id, revision = row
+            return {
+                "stage": "search", "business_id": business_id, "doctor_id": doctor_id,
+                "reschedule": {"booking_id": reference, "revision": revision},
+            }, "ببخشید که نوبت درست ثبت نشده. چه روز یا ساعتی براتون بهتره؟"
+
+        state = {"stage": "reschedule_reference"}
+        if scope is not None:
+            state["business_id"] = scope
+        if reference:
+            return state, "ببخشید، نوبت قابل‌اصلاحی با این کد پیدا نکردم. کد پیگیری‌ای که موقع ثبت گرفتید رو دوباره می‌گید؟"
+        return state, "ببخشید که نوبت درست ثبت نشده. کد پیگیری رزرو رو می‌گید تا وقتتون رو عوض کنیم؟"
+
     def save_booking(self, request_id: Any) -> tuple[dict[str, Any], bool]:
-        if not isinstance(request_id, str) or not re.fullmatch(r"[a-f0-9]{32}", request_id):
+        if not isinstance(request_id, str) or not _REQUEST_ID.fullmatch(request_id):
             raise ReservationError("شناسهٔ درخواست رزرو رو از پاسخ تأیید بردارید و دوباره بفرستید.")
 
         with closing(sqlite3.connect(self.database, timeout=10)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
-            existing = connection.execute(
-                "SELECT response FROM reservation_bookings WHERE request_id = ?", (request_id,),
-            ).fetchone()
+            existing = connection.execute("""
+                SELECT response FROM reservation_bookings WHERE request_id = ?
+                UNION ALL
+                SELECT response FROM reservation_reschedules WHERE request_id = ?
+            """, (request_id, request_id)).fetchone()
             if existing is not None:
                 return json.loads(existing[0]), False
 
@@ -247,6 +308,8 @@ class ReservationFlow:
                 and item.start_at > datetime.now(item.start_at.tzinfo)
             ), None)
             if slot is None:
+                if "reschedule" in state:
+                    raise ReservationConflict("اون وقت دیگه در دسترس نیست. نوبت قبلی‌تون سر جاشه. یه وقت دیگه رو بررسی کنیم؟")
                 raise ReservationConflict("شرایط این وقت عوض شده. لطفاً دوباره یه وقت انتخاب کنید.")
 
             response = {
@@ -254,6 +317,9 @@ class ReservationFlow:
                 "message": f"نوبت‌تون برای {slot.label} ثبت شد.",
                 "json": state["payload"]["json"],
             }
+            if "reschedule" in state:
+                return self._save_reschedule(connection, request_id, slot, state["reschedule"], response), True
+
             saved = connection.execute("""
                 INSERT INTO reservation_bookings (request_id, slot_id, business_id, doctor_id, starts_at, response)
                 VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
@@ -261,6 +327,27 @@ class ReservationFlow:
             if saved.rowcount == 0:
                 raise ReservationConflict("متأسفم، اون وقت همین الان پر شد. دوست دارید یه ساعت دیگه رو بررسی کنیم؟")
             return response, True
+
+    def _save_reschedule(
+        self, connection: sqlite3.Connection, request_id: str, slot: Slot, original: dict[str, Any], response: dict[str, Any],
+    ) -> dict[str, Any]:
+        booking_id = original["booking_id"]
+        current = {**response, "request_id": booking_id}
+        try:
+            updated = connection.execute("""
+                UPDATE reservation_bookings
+                SET slot_id = ?, business_id = ?, doctor_id = ?, starts_at = ?, response = ?, revision = revision + 1
+                WHERE request_id = ? AND revision = ? AND business_id = ? AND starts_at > ?
+            """, (slot.slot_id, *_slot_time(slot), json.dumps(current, ensure_ascii=False),
+                  booking_id, original["revision"], slot.business_id, time.time()))
+        except sqlite3.IntegrityError as exc:
+            raise ReservationConflict("متأسفم، اون وقت پر شد. نوبت قبلی‌تون سر جاشه. یه وقت دیگه رو بررسی کنیم؟") from exc
+        if updated.rowcount != 1:
+            raise ReservationConflict("اطلاعات نوبت قبلی عوض شده. لطفاً اصلاح نوبت رو دوباره شروع کنید.")
+        result = {**response, "request_id": request_id, "booking_id": booking_id, "status": "RESCHEDULED",
+                  "message": f"وقتتون عوض شد. وقت جدیدتون {slot.label} هست."}
+        connection.execute("INSERT INTO reservation_reschedules VALUES (?, ?)", (request_id, json.dumps(result, ensure_ascii=False)))
+        return result
 
     def _advance(
         self, state: dict, session_id: str, message: str, decision: str, selection: dict,
@@ -273,6 +360,10 @@ class ReservationFlow:
             if decision in _YES and not selection and "offer" in state:
                 return state["payload"]
             return "درخواست این نوبت آماده‌ست. اگه نوبت دیگه‌ای می‌خواید، می‌تونید یه گفت‌وگوی تازه شروع کنید."
+        if stage == "reschedule_cancelled" or ("reschedule" in state and decision in _NO):
+            state.clear()
+            state["stage"] = "reschedule_cancelled"
+            return "باشه، نوبت قبلی‌تون سر جاش می‌مونه."
         if stage == "cancelled" or decision in _NO:
             state.clear()
             state["stage"] = "cancelled"
@@ -295,8 +386,14 @@ class ReservationFlow:
         elif slots and re.search(r"\b(?:امروز|فردا)\b", text):
             days = int(bool(re.search(r"\bفردا\b", text)))
             selection.setdefault("date", (datetime.now(slots[0].start_at.tzinfo).date() + timedelta(days=days)).isoformat())
-        elif state.get("listed_days") and (chosen := _choose_listed_day(text, state["listed_days"])):
-            selection.setdefault("date", chosen)
+        else:
+            listed_days = state.get("listed_days", [])
+            if "reschedule" in state and not listed_days:
+                listed_days = list(dict.fromkeys(slot.start_at.date().isoformat() for slot in slots
+                                                 if slot.business_id == state.get("business_id")
+                                                 and slot.doctor_id == selection.get("doctor_id", state.get("doctor_id"))))
+            if listed_days and (chosen := _choose_listed_day(text, listed_days)):
+                selection.setdefault("date", chosen)
         if (match := _CLOCK.search(text)):
             hour, minute = (match[1], match[2] or "00") if match[1] else (match[3], match[4])
             if int(hour) < 24 and int(minute) < 60:
@@ -382,12 +479,17 @@ class ReservationFlow:
                     **offer.strategy,
                 }],
             }
+            correction = state.get("reschedule")
             state.clear()
+            if correction:
+                payload["booking_id"] = correction["booking_id"]
+                state["reschedule"] = correction
+                state["business_id"] = offer.business_id
             state.update(stage="complete", offer=_offer_key(offer), payload=payload)
             return payload
 
         if stage in _OFFER_STAGES and offer is not None:
-            return _offer_prompt(offer)
+            return _offer_prompt(offer, rescheduling="reschedule" in state)
         if stage in _OFFER_STAGES:
             state.pop("offer", None)
             state.pop("slot_id", None)
@@ -437,14 +539,15 @@ class ReservationFlow:
         prefix = ""
         if requested and exact is None:
             prefix = f"متأسفم، برای ساعت {_display_time(requested)} با {offer.doctor_name} وقت خالی نداریم. "
-        return prefix + _offer_prompt(offer)
+        return prefix + _offer_prompt(offer, rescheduling="reschedule" in state)
 
 
-def _offer_prompt(offer: Slot) -> str:
+def _offer_prompt(offer: Slot, *, rescheduling: bool = False) -> str:
     costs = offer.strategy["reserve"]["cost"] if offer.strategy is not None else []
     price = format_prices((item["asset"], item["price"]) for item in costs)
     price_line = f" هزینهٔ این نوبت {price} است." if price else ""
-    return f"برای {offer.label} وقت داریم.{price_line} همین وقت رو براتون ثبت کنم؟"
+    question = "وقت قبلی‌تون رو با همین ساعت عوض کنم؟" if rescheduling else "همین وقت رو براتون ثبت کنم؟"
+    return f"برای {offer.label} وقت داریم.{price_line} {question}"
 
 
 def _display_date(value: date) -> str:
