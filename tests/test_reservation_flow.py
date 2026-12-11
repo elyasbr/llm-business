@@ -264,6 +264,28 @@ class ReservationTests(unittest.TestCase):
         self.assertIn("با دکتر علی محمدی وقت خالی نداریم", days)
         self.assertNotIn("احمدی", days)
 
+    def test_asking_for_other_days_excludes_the_rejected_day_and_keeps_doctor(self):
+        message = "نه چه روزهای دیگه ای وقت داره؟"
+        self.assertTrue(is_reservation_inquiry(message))
+        session, _ = self.start()
+        _, reply = self.flow.turn({"session_id": session, "message": message})
+        self.assertIn("روز دیگه‌ای با دکتر علی محمدی وقت خالی نداریم", reply)
+        self.assertNotIn("۱۰:۳۰", reply)
+        with self.assertRaises(ReservationConflict):
+            self.flow.save_booking(session)
+
+        duplicate_day = self.slot("mh-same-day", DOCTOR, "دکتر علی محمدی", "11:00", available=True)
+        other_day = self.slot("mh-next-day", DOCTOR, "دکتر علی محمدی", "09:00", available=True)
+        other_day["start_at"] = "2099-01-04T09:00:00+03:30"
+        self.slots.extend((duplicate_day, other_day))
+        self.write_schedule()
+        session, _ = self.start()
+        _, reply = self.flow.turn({"session_id": session, "message": "نه، چه روزهای دیگه‌ای وقت داره؟"})
+        self.assertIn("۱۵ دی ۱۴۷۷", reply)
+        self.assertNotIn("۱۳ دی ۱۴۷۷", reply)
+        self.assertNotIn("احمدی", reply)
+        self.assertIn("کدوم تاریخ", reply)
+
     def test_booking_with_named_doctor_and_price_queries(self):
         _, offer = self.flow.turn({"message": "برای دکتر محمدی نوبت میخواستم"})
         self.assertIn("دکتر علی محمدی", offer)

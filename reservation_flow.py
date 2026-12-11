@@ -46,9 +46,10 @@ _BOOKING_INQUIRY = re.compile(
     r"(?:وقت|نوبت)(?:\s+ویزیت)?\s+(?:دارید|دارین))\b"
 )
 _DAYS_INQUIRY = re.compile(
-    r"\b(?:(?:چه|کدوم|کدام)\s+روز(?:ی|ا|ایی|ها|هایی)?(?:\s+\w+){0,4}\s+(?:وقت|نوبت)"
+    r"\b(?:(?:چه|کدوم|کدام)\s+روز(?:ی|ا|ایی|ها|های|هایی)?(?:\s+\w+){0,4}\s+(?:وقت|نوبت)"
     r"|روزهای\s+(?:خالی|آزاد)(?:\s+(?:ویزیت|دکتر|نوبت))?)\b"
 )
+_OTHER_DAY = re.compile(r"\b(?:دیگه(?:\s*ای)?|دیگر(?:ی)?)\b")
 _DOCTOR_LIST_INQUIRY = re.compile(
     r"\b(?:(?:چه|کدوم|کدام)\s+(?:دکتر|پزشک)(?:\s*(?:ها(?:یی)?|ا(?:یی)?)|ان)\b"
     r"|(?:لیست|فهرست|اسم)\s+(?:دکتر|پزشک)(?:\s*(?:ها(?:یی)?|ا(?:یی)?)|ان)?\b)"
@@ -371,6 +372,10 @@ class ReservationFlow:
 
         asking_days = bool(_DAYS_INQUIRY.search(text) and not _PRICE_INQUIRY.search(text))
         if asking_days:
+            previous_offer = state.get("offer")
+            state.pop("excluded_day", None)
+            if previous_offer and _OTHER_DAY.search(text):
+                state["excluded_day"] = previous_offer[4][:10]
             for key in ("date", "time", "slot_id", "offer", "listed_days"):
                 state.pop(key, None)
             state["list_days"] = True
@@ -410,7 +415,7 @@ class ReservationFlow:
             directory = {**{key: profile.name for key, profile in profiles.items()}, **directory}
 
         if asking_doctors:
-            for key in ("doctor_id", "doctor_name", "slot_id", "offer", "list_days", "listed_days"):
+            for key in ("doctor_id", "doctor_name", "slot_id", "offer", "list_days", "listed_days", "excluded_day"):
                 state.pop(key, None)
             state.update({key: value for key, value in selection.items() if key in ("business_id", "date", "time")})
             state["stage"] = "doctor"
@@ -512,9 +517,14 @@ class ReservationFlow:
         if listing_days:
             state.pop("list_days", None)
             state["stage"] = "search"
-            days = list(dict.fromkeys(slot.start_at.date() for slot in bookable))
+            excluded_day = state.pop("excluded_day", None)
+            days = list(dict.fromkeys(slot.start_at.date() for slot in bookable
+                                     if slot.start_at.date().isoformat() != excluded_day))
             if not days:
-                return f"متأسفم، فعلاً با {doctor or 'پزشک درخواستی'} وقت خالی نداریم."
+                doctor = doctor or "پزشک درخواستی"
+                if excluded_day:
+                    return f"متأسفم، فعلاً روز دیگه‌ای با {doctor} وقت خالی نداریم. اگه دوست دارید، اسم پزشک دیگه‌ای رو بگید."
+                return f"متأسفم، فعلاً با {doctor} وقت خالی نداریم."
             shown_days = days[:5]
             state["listed_days"] = [day.isoformat() for day in shown_days]
             days_label = "، ".join(f"{_WEEKDAYS[day.weekday()]} {_display_date(day)}" for day in shown_days)

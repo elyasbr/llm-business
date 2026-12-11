@@ -806,6 +806,13 @@
                     "query": "۱۵ دی ۱۴۰۸",
                     "session_id": "0123456789abcdef0123456789abcdef"
                   }
+                },
+                "other_booking_days": {
+                  "summary": "رزرو | روزهای دیگر همین پزشک",
+                  "value": {
+                    "query": "نه، چه روزهای دیگه‌ای وقت داره؟",
+                    "session_id": "0123456789abcdef0123456789abcdef"
+                  }
                 }
               }
             }
