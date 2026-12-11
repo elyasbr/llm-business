@@ -36,7 +36,7 @@ from knowledge_store import (
     document_id,
     embedding_model,
 )
-from knowledge_text import is_greeting
+from knowledge_text import is_greeting, looks_like_surname
 from patient_store import InvalidPatient, PatientConflict, PatientStore
 from reservation_flow import ReservationConflict, ReservationError, ReservationFlow, ScheduleError, is_reservation_inquiry
 
@@ -273,6 +273,9 @@ class KnowledgeHandler(BaseHTTPRequestHandler):
             return
         result = query_knowledge(self.server.store, text, max(limit, 2), business_id=business_id)
         hits = result["results"]
+        if not hits and mode is None and looks_like_surname(text):
+            self._reply_to_reservation({**body, "message": f"دکتر {text}"})
+            return
         direct_doctors = [hit for hit in hits if result["action"] == "SHOW_DOCTOR" and is_doctor_name_query(text, hit)]
         if len(direct_doctors) > 1:
             self._send_reservation(HTTPStatus.OK, "چند تا پزشک با این اسم داریم. اسم کامل دکتر یا اسم کلینیک رو می‌گید؟")

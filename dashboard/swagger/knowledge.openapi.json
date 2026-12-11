@@ -813,6 +813,41 @@
                     "query": "نه، چه روزهای دیگه‌ای وقت داره؟",
                     "session_id": "0123456789abcdef0123456789abcdef"
                   }
+                },
+                "colloquial_time": {
+                  "summary": "بررسی مکالمه | چه ساعتی وقت می‌تونید بدید؟",
+                  "value": {
+                    "business_id": "business-1001",
+                    "query": "چه ساعتی وقت میتونید بدید"
+                  }
+                },
+                "doctor_availability": {
+                  "summary": "رزرو | فقط وقت خالی دکتر محمدی",
+                  "value": {
+                    "business_id": "business-1001",
+                    "query": "وقت میخوام از دکتر محمدی"
+                  }
+                },
+                "doctor_available_time": {
+                  "summary": "رزرو | از دکتر محمدی چه زمان خالی دارید؟",
+                  "value": {
+                    "business_id": "business-1001",
+                    "query": "از دکتر محمدی چه زمان خالی دارید"
+                  }
+                },
+                "doctor_tomorrow": {
+                  "summary": "بررسی مکالمه | محمدی می‌خوام فردا",
+                  "value": {
+                    "business_id": "business-1001",
+                    "query": "محمدی میخوام فردا"
+                  }
+                },
+                "surname_missing": {
+                  "summary": "بررسی مکالمه | نام خانوادگی پیدا نشد",
+                  "value": {
+                    "business_id": "business-1001",
+                    "query": "مهنازی"
+                  }
                 }
               }
             }

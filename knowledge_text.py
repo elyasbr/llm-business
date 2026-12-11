@@ -28,6 +28,11 @@ def is_greeting(text: str) -> bool:
     return greeting in {"سلام", "سلام علیکم", "سلام و عرض ادب", "سلام وقت بخیر", "سلام، وقت بخیر", "درود", "وقت بخیر"}
 
 
+def looks_like_surname(text: str) -> bool:
+    word = normalize_persian_text(text).strip(" .!؟?،؛…")
+    return bool(re.fullmatch(r"[آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی]{3,30}(?:ی|پور|زاده|نژاد)", word))
+
+
 def contains_phrase(text: str, phrase: str) -> bool:
     return bool(re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", text))
 

@@ -42,8 +42,16 @@ _BOOKING_REQUEST = re.compile(
     r"|^(?:نوبت|وقت ویزیت)(?:\s+لطفا)?[.!؟?]*$"
 )
 _BOOKING_INQUIRY = re.compile(
-    r"\b(?:(?:وقت|نوبت)\s+(?:خالی|آزاد)|(?:اولین|نزدیک\s*ترین)\s+(?:وقت|نوبت)|"
+    r"\b(?:(?:وقت|نوبت|زمان|ساعت)\s+(?:خالی|آزاد)|(?:اولین|نزدیک\s*ترین)\s+(?:وقت|نوبت)|"
     r"(?:وقت|نوبت)(?:\s+ویزیت)?\s+(?:دارید|دارین))\b"
+)
+_TIME_QUESTION = re.compile(
+    r"\b(?:چه|کدوم|کدام)\s+ساعت(?:ی|هایی)?(?:\s+\w+){0,4}\s+(?:وقت|نوبت)\b"
+)
+_RELATIVE_DAY = re.compile(r"\b(?:امروز|فردا)\b")
+_SHORT_BOOKING_REQUEST = re.compile(
+    r"^(?:من\s+)?(?:(?:برای|دکتر|پزشک)\s+)*[آ-ی]{2,30}(?:\s+رو)?\s+"
+    r"می\s*خوا(?:هم|م|ستم|ستیم|هیم|یم)\s+(?:برای\s+)?(?:امروز|فردا)\b"
 )
 _DAYS_INQUIRY = re.compile(
     r"\b(?:(?:چه|کدوم|کدام)\s+روز(?:ی|ا|ایی|ها|های|هایی)?(?:\s+\w+){0,4}\s+(?:وقت|نوبت)"
@@ -79,9 +87,14 @@ class ScheduleError(RuntimeError):
 def is_reservation_inquiry(message: str) -> bool:
     text = normalize_persian_text(message)
     return bool(_RESCHEDULE_REQUEST.search(text) or (not _PRICE_INQUIRY.search(text) and (
-        _BOOKING_REQUEST.search(text) or _BOOKING_INQUIRY.search(text) or _DAYS_INQUIRY.search(text)
+        _booking_requested(text) or _DAYS_INQUIRY.search(text)
         or _DOCTOR_LIST_INQUIRY.search(text) or _CLOCK.search(text)
     )))
+
+
+def _booking_requested(text: str) -> bool:
+    return bool(_BOOKING_REQUEST.search(text) or _BOOKING_INQUIRY.search(text)
+                or _TIME_QUESTION.search(text) or _SHORT_BOOKING_REQUEST.search(text))
 
 
 @dataclass(frozen=True)
@@ -370,7 +383,12 @@ class ReservationFlow:
             state["stage"] = "cancelled"
             return "باشه، فعلاً نوبتی براتون رزرو نمی‌کنیم."
 
-        asking_days = bool(_DAYS_INQUIRY.search(text) and not _PRICE_INQUIRY.search(text))
+        asking_price = bool(_PRICE_INQUIRY.search(text))
+        booking_requested = _booking_requested(text) and not asking_price
+        asking_days = bool(_DAYS_INQUIRY.search(text) and not asking_price)
+        if not asking_price and (booking_requested or asking_days or _CLOCK.search(text) or (waiting_for_doctor and text)):
+            state["availability_only"] = True
+        show_price = asking_price or not state.get("availability_only", False)
         if asking_days:
             previous_offer = state.get("offer")
             state.pop("excluded_day", None)
@@ -386,11 +404,15 @@ class ReservationFlow:
         schedule = self._schedule()
         slots = [slot for slot in schedule if slot.available and slot.slot_id not in booked_ids
                  and _slot_time(slot) not in booked_times and slot.start_at > datetime.now(slot.start_at.tzinfo)]
+        scope = selection.get("business_id", state.get("business_id"))
+        relative_day = _RELATIVE_DAY.search(text)
         if (match := _DATE.search(text)):
             selection.setdefault("date", match.group())
-        elif slots and re.search(r"\b(?:امروز|فردا)\b", text):
-            days = int(bool(re.search(r"\bفردا\b", text)))
-            selection.setdefault("date", (datetime.now(slots[0].start_at.tzinfo).date() + timedelta(days=days)).isoformat())
+        elif relative_day and "date" not in selection:
+            reference_slot = next((slot for slot in schedule if scope is None or slot.business_id == scope), None)
+            if reference_slot is not None:
+                day_offset = int(relative_day.group() == "فردا")
+                selection["date"] = (datetime.now(reference_slot.start_at.tzinfo).date() + timedelta(days=day_offset)).isoformat()
         else:
             listed_days = state.get("listed_days", [])
             if "reschedule" in state and not listed_days:
@@ -403,10 +425,9 @@ class ReservationFlow:
             hour, minute = (match[1], match[2] or "00") if match[1] else (match[3], match[4])
             if int(hour) < 24 and int(minute) < 60:
                 selection.setdefault("time", f"{int(hour):02}:{int(minute):02}")
-        scope = selection.get("business_id", state.get("business_id"))
         directory = {(slot.business_id, slot.doctor_id): slot.doctor_name for slot in schedule
                      if scope is None or slot.business_id == scope}
-        asking_doctors = bool(_DOCTOR_LIST_INQUIRY.search(text) and not _PRICE_INQUIRY.search(text))
+        asking_doctors = bool(_DOCTOR_LIST_INQUIRY.search(text) and not asking_price)
         profiles = {}
         if self.doctor_directory is not None and (
             asking_doctors or ("doctor_id" not in selection and (waiting_for_doctor or not state.get("doctor_id") or _DOCTOR_TITLE.search(text)))
@@ -448,8 +469,11 @@ class ReservationFlow:
             elif _DOCTOR_TITLE.search(text):
                 for key in ("doctor_id", "doctor_name", "slot_id", "offer"):
                     state.pop(key, None)
+                if scope is not None:
+                    state["business_id"] = scope
+                state.update({key: value for key, value in selection.items() if key in ("date", "time")})
                 state["stage"] = "doctor"
-                return "ببخشید، با این اسم نتونستم دکتر رو پیدا کنم. اسم کامل یا شناسه‌شون رو می‌گید؟"
+                return "ببخشید، توی فهرست این کلینیک دکتری با این اسم پیدا نکردم. اسم کاملشون رو می‌گید؟"
 
         if "doctor_id" in selection and selection["doctor_id"] != state.get("doctor_id"):
             state.pop("doctor_name", None)
@@ -466,7 +490,6 @@ class ReservationFlow:
             state["stage"] = stage = "search"
             state.pop("offer", None)
 
-        booking_requested = bool(_BOOKING_REQUEST.search(text) and not _PRICE_INQUIRY.search(text))
         if not (state.get("doctor_id") or state.get("slot_id")) and (booking_requested or waiting_for_doctor or listing_days):
             state["stage"] = "doctor"
             if waiting_for_doctor and text and not selection and not (booking_requested or asking_days) and decision not in _YES:
@@ -494,7 +517,7 @@ class ReservationFlow:
             return payload
 
         if stage in _OFFER_STAGES and offer is not None:
-            return _offer_prompt(offer, rescheduling="reschedule" in state)
+            return _offer_prompt(offer, show_price=show_price, rescheduling="reschedule" in state)
         if stage in _OFFER_STAGES:
             state.pop("offer", None)
             state.pop("slot_id", None)
@@ -537,6 +560,8 @@ class ReservationFlow:
             state["stage"] = "search"
             if state.get("doctor_id") and not doctor:
                 doctor = "پزشک درخواستی"
+            if doctor and relative_day and not requested:
+                return f"متأسفم، برای {relative_day.group()} با {doctor} وقت خالی نداریم. یه روز دیگه براتون مناسبه؟"
             if doctor and requested:
                 return f"متأسفم، برای ساعت {_display_time(requested)} با {doctor} وقت خالی نداریم. چه روز یا ساعت دیگه‌ای براتون مناسبه؟"
             if doctor:
@@ -549,11 +574,11 @@ class ReservationFlow:
         prefix = ""
         if requested and exact is None:
             prefix = f"متأسفم، برای ساعت {_display_time(requested)} با {offer.doctor_name} وقت خالی نداریم. "
-        return prefix + _offer_prompt(offer, rescheduling="reschedule" in state)
+        return prefix + _offer_prompt(offer, show_price=show_price, rescheduling="reschedule" in state)
 
 
-def _offer_prompt(offer: Slot, *, rescheduling: bool = False) -> str:
-    costs = offer.strategy["reserve"]["cost"] if offer.strategy is not None else []
+def _offer_prompt(offer: Slot, *, show_price: bool, rescheduling: bool) -> str:
+    costs = offer.strategy["reserve"]["cost"] if show_price and offer.strategy is not None else []
     price = format_prices((item["asset"], item["price"]) for item in costs)
     price_line = f" هزینهٔ این نوبت {price} است." if price else ""
     question = "وقت قبلی‌تون رو با همین ساعت عوض کنم؟" if rescheduling else "همین وقت رو براتون ثبت کنم؟"

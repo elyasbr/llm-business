@@ -4,9 +4,10 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from knowledge_text import DoctorProfile, format_prices
+from knowledge_text import DoctorProfile, format_prices, looks_like_surname
 from reservation_flow import ReservationConflict, ReservationError, ReservationFlow, ScheduleError, is_reservation_inquiry
 
 
@@ -285,6 +286,59 @@ class ReservationTests(unittest.TestCase):
         self.assertNotIn("۱۳ دی ۱۴۷۷", reply)
         self.assertNotIn("احمدی", reply)
         self.assertIn("کدوم تاریخ", reply)
+
+    def test_asking_what_time_without_a_doctor_starts_booking(self):
+        message = "چه ساعتی وقت میتونید بدید"
+        self.assertTrue(is_reservation_inquiry(message))
+        session, reply = self.flow.turn({"business_id": BUSINESS, "message": message})
+        self.assertEqual(reply, "حتماً. برای کدوم دکتر نوبت می‌خواید؟")
+        _, offer = self.flow.turn({"session_id": session, "message": "محمدی"})
+        self.assertIn("دکتر علی محمدی", offer)
+        self.assertNotIn("هزینه", offer)
+
+    def test_named_availability_omits_profile_and_fee_but_preserves_booking_cost(self):
+        for message in ("وقت می‌خوام از دکتر محمدی", "از دکتر محمدی چه زمان خالی دارید"):
+            with self.subTest(message=message):
+                self.assertTrue(is_reservation_inquiry(message))
+                session, offer = self.flow.turn({"business_id": BUSINESS, "message": message})
+                _, repeated_offer = self.flow.turn({"session_id": session, "message": "دوباره بگید"})
+                for reply in (offer, repeated_offer):
+                    self.assertIn("دکتر علی محمدی", reply)
+                    self.assertIn("۱۰:۳۰", reply)
+                    for unrelated in ("احمدی", "تخصص", "هزینه", "ریال", "دلار"):
+                        self.assertNotIn(unrelated, reply)
+                _, payload = self.flow.turn({"session_id": session, "confirmed": True})
+                self.assertEqual(payload["json"][0]["reserve"], self.slots[-1]["strategy"]["reserve"])
+
+    def test_standalone_doctor_surname_and_tomorrow_stay_with_the_requested_doctor(self):
+        message = "محمدی میخوام فردا"
+        self.assertTrue(is_reservation_inquiry(message))
+        self.assertFalse(is_reservation_inquiry("قیمت فردا چقدره؟"))
+        _, reply = self.flow.turn({"business_id": BUSINESS, "message": message})
+        self.assertIn("برای فردا با دکتر علی محمدی وقت خالی نداریم", reply)
+        local = timezone(timedelta(hours=3, minutes=30))
+        tomorrow = (datetime.now(local).date() + timedelta(days=1)).isoformat()
+        for slot in self.slots:
+            slot["start_at"] = tomorrow + slot["start_at"][10:]
+        self.write_schedule()
+        _, offer = self.flow.turn({"business_id": BUSINESS, "message": "محمدی می‌خوام فردا"})
+        self.assertIn("دکتر علی محمدی", offer)
+        self.assertIn("۱۰:۳۰", offer)
+        self.assertNotIn("احمدی", offer)
+
+    def test_unknown_surname_prompt_preserves_the_original_business(self):
+        self.assertTrue(looks_like_surname("مهنازی"))
+        self.assertFalse(looks_like_surname("کلینیک سعیدی"))
+        other = self.slot("other-clinic-slot", "person-503", "دکتر پرهام کریمی", "08:00", available=True)
+        other["business_id"] = "business-other"
+        self.slots.append(other)
+        self.write_schedule()
+        session, reply = self.flow.turn({"business_id": BUSINESS, "message": "دکتر مهنازی"})
+        self.assertIn("توی فهرست این کلینیک دکتری با این اسم پیدا نکردم", reply)
+        _, wrong_clinic = self.flow.turn({"session_id": session, "message": "کریمی"})
+        self.assertIn("نتونستم دکتر رو پیدا کنم", wrong_clinic)
+        _, correct = self.flow.turn({"session_id": session, "message": "محمدی"})
+        self.assertIn("دکتر علی محمدی", correct)
 
     def test_booking_with_named_doctor_and_price_queries(self):
         _, offer = self.flow.turn({"message": "برای دکتر محمدی نوبت میخواستم"})
