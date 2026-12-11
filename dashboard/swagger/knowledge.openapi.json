@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "API پایگاه دانش معنایی کلینیک",
-    "version": "2.6.0",
+    "version": "2.6.1",
     "description": "سند JSON همراه Embedding در **ChromaDB** ذخیره می‌شود. **Knowledge Query** سؤال Exon را می‌گیرد و اطلاعات مرتبط و Action پیشنهادی را برمی‌گرداند. نمونهٔ کلینیک تخصصی مهر برای ثبت و آزمایش آماده است. وضعیت مدل را قبل از ثبت در [/readyz](/readyz) بررسی کنید."
   },
   "servers": [{"url":"/","description":"سرور فعلی"}],
@@ -189,7 +189,7 @@
         ],
         "operationId": "saveReservation",
         "summary": "ثبت نهایی نوبت",
-        "description": "request_id را از پاسخ BOOK_APPOINTMENT بگیرید و اینجا بفرستید. رزرو در SQLite ذخیره می‌شود. تکرار همین شناسه خروجی قبلی را برمی‌گرداند.",
+        "description": "بعد از تأیید وقت در Knowledge Query یا ادامهٔ مکالمهٔ نوبت‌دهی، request_id را از پاسخ BOOK_APPOINTMENT بگیرید و اینجا بفرستید. در دموی Swagger، اگر همین تب را نگه دارید، نمونهٔ مرحلهٔ ۴ خودکار از شناسهٔ آخرین مکالمه استفاده می‌کند. اولین ثبت ۲۰۱ و تکرار همان درخواست ۲۰۰ برمی‌گرداند.",
         "requestBody": {
           "required": true,
           "content": {
@@ -199,7 +199,7 @@
               },
               "examples": {
                 "save_confirmed": {
-                  "summary": "ساختاریافته ۳ | ثبت نهایی نوبت تأییدشده",
+                  "summary": "۴ | ثبت نهایی نوبت با request_id",
                   "value": {
                     "request_id": "0123456789abcdef0123456789abcdef"
                   }
@@ -349,7 +349,7 @@
         ],
         "operationId": "queryKnowledge",
         "summary": "Knowledge Query | جست‌وجوی اطلاعات و مکالمهٔ نوبت‌دهی",
-        "description": "برای پرسیدن وقت، متن را در query بفرستید. در ادامهٔ گفت‌وگو از session_id استفاده کنید. نمونه‌های ۱ تا ۳ به‌ترتیب جست‌وجوی پزشک، بررسی ساعت و تأیید را نشان می‌دهند. پس از تأیید، برای ثبت نهایی از /api/v1/reservation/bookings استفاده کنید.",
+        "description": "در نمونهٔ ۱ از سرویس نوبت بخواهید تا بپرسد برای کدام پزشک. نمونهٔ ۲ نام پزشک را در همان مکالمه می‌فرستد. نمونهٔ ۳ وقت پیشنهادی را تأیید می‌کند. برای ذخیرهٔ نهایی، در بخش «رزرو نوبت» عملیات «ثبت نهایی نوبت» (POST /api/v1/reservation/bookings) را باز کنید و request_id را بفرستید.",
         "requestBody": {
           "required": true,
           "content": {
@@ -358,17 +358,17 @@
                 "$ref": "#/components/schemas/KnowledgeQuery"
               },
               "examples": {
-                "surname": {
-                  "summary": "۱ | جست‌وجوی محمدی",
+                "booking_general": {
+                  "summary": "۱ | نوبت می‌خواستم",
                   "value": {
                     "business_id": "business-1001",
-                    "query": "محمدی"
+                    "query": "نوبت میخواستم"
                   }
                 },
-                "requested_time": {
-                  "summary": "۲ | درخواست ساعت ۱۰ در ادامهٔ همان مکالمه",
+                "booking_doctor": {
+                  "summary": "۲ | انتخاب دکتر محمدی",
                   "value": {
-                    "query": "ساعت ۱۰",
+                    "query": "دکتر محمدی",
                     "session_id": "0123456789abcdef0123456789abcdef"
                   }
                 },
@@ -376,6 +376,20 @@
                   "summary": "۳ | تأیید وقت پیشنهادی",
                   "value": {
                     "query": "بله",
+                    "session_id": "0123456789abcdef0123456789abcdef"
+                  }
+                },
+                "surname": {
+                  "summary": "جست‌وجوی دقیق پزشک با نام خانوادگی",
+                  "value": {
+                    "business_id": "business-1001",
+                    "query": "محمدی"
+                  }
+                },
+                "requested_time": {
+                  "summary": "رزرو | درخواست ساعت در همان مکالمه",
+                  "value": {
+                    "query": "ساعت ۱۰",
                     "session_id": "0123456789abcdef0123456789abcdef"
                   }
                 },

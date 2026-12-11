@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 
-from reservation_flow import ReservationConflict, ReservationError, ReservationFlow, ScheduleError
+from reservation_flow import ReservationConflict, ReservationError, ReservationFlow, ScheduleError, is_reservation_inquiry
 
 
 BUSINESS = "business-1001"
@@ -162,6 +162,35 @@ class ReservationTests(unittest.TestCase):
         ):
             with self.subTest(body=body), self.assertRaises(ReservationError):
                 self.flow.turn(body)
+
+    def test_generic_booking_requests_ask_for_a_doctor(self):
+        for message in (
+            "نوبت میخواستم", "من نوبت میخوام", "نوبت می‌خواستم", "می‌خواستم نوبت بگیرم", "وقت ویزیت می خواستم",
+            "نوبت دکتر میخواستم", "رزرو نوبت",
+        ):
+            with self.subTest(message=message):
+                self.assertTrue(is_reservation_inquiry(message))
+                session, reply = self.flow.turn({"business_id": BUSINESS, "message": message})
+                self.assertEqual(reply, "حتماً. برای کدوم دکتر نوبت می‌خواید؟")
+                _, offer = self.flow.turn({"session_id": session, "message": "محمدی"})
+                self.assertIn("دکتر علی محمدی", offer)
+                self.assertIn("۱۰:۳۰", offer)
+                self.assertNotIn("احمدی", offer)
+
+    def test_requested_hour_and_date_are_kept_while_asking_for_a_doctor(self):
+        session, reply = self.flow.turn({"business_id": BUSINESS, "message": f"نوبت میخواستم برای {DAY} ساعت ۱۰"})
+        self.assertIn("برای کدوم دکتر", reply)
+        _, offer = self.flow.turn({"session_id": session, "message": DOCTOR})
+        self.assertIn("۱۰:۰۰", offer)
+        self.assertIn("۱۰:۳۰", offer)
+        self.assertIn("دکتر علی محمدی", offer)
+
+    def test_booking_with_named_doctor_and_price_queries(self):
+        _, offer = self.flow.turn({"message": "برای دکتر محمدی نوبت میخواستم"})
+        self.assertIn("دکتر علی محمدی", offer)
+        self.assertNotIn("برای کدوم دکتر", offer)
+        self.assertTrue(is_reservation_inquiry("نوبت دکتر محمدی می‌خواستم"))
+        self.assertFalse(is_reservation_inquiry("قیمت نوبت دکتر محمدی چقدره؟"))
 
     def test_conversation_accepts_spoken_confirmation_without_patient_details(self):
         session, offer = self.flow.turn({**self.selection(), "message": "سلام، وقت خالی دارید؟"})

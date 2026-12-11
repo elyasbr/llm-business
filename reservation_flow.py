@@ -30,13 +30,17 @@ _SELECTION_FIELDS = ("business_id", "doctor_id", "date", "time", "slot_id")
 _PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 _MONTHS = ("ژانویه", "فوریه", "مارس", "آوریل", "مه", "ژوئن", "ژوئیه", "اوت", "سپتامبر", "اکتبر", "نوامبر", "دسامبر")
 _CLOCK = re.compile(r"ساعت\s*(\d{1,2})(?::(\d{2}))?(?![\d:])|(?<!\d)(\d{1,2}):(\d{2})(?!\d)")
-_DOCTOR_TITLE = re.compile(r"\b(?:دکتر|doctor|dr)\s+(?!(?:برای|چه|کدام|در|دارید|می)\b)\w+")
+_DOCTOR_TITLE = re.compile(r"\b(?:دکتر|doctor|dr)\s+(?!(?:برای|چه|کدام|در|دارید|می|میخوا\w*)\b)\w+")
 _OFFER_STAGES = {"offer", "confirm", "name", "national_id", "mobile"}
 _DATE = re.compile(r"\b[0-9]{4}-[0-9]{2}-[0-9]{2}\b")
+_BOOKING_REQUEST = re.compile(
+    r"\b(?:وقت|نوبت)(?:\s+(?:ویزیت|دکتر|پزشک)(?:\s+[\w-]+){0,3})?\s+(?:می\s*خوا(?:هم|م|ستم|ستیم|هیم|یم)|بگیر(?:م|یم)|می\s*گیرم|بدید|بدهید)\b"
+    r"|\b(?:رزرو\s+(?:وقت|نوبت)|(?:وقت|نوبت)\s+رزرو)\b"
+    r"|^(?:نوبت|وقت ویزیت)(?:\s+لطفا)?[.!؟?]*$"
+)
 _BOOKING_INQUIRY = re.compile(
     r"\b(?:(?:وقت|نوبت)\s+(?:خالی|آزاد)|(?:اولین|نزدیک\s*ترین)\s+(?:وقت|نوبت)|"
-    r"(?:وقت|نوبت)(?:\s+ویزیت)?\s+(?:دارید|دارین|می\s*خوا(?:هم|م)|بگیرم)|"
-    r"رزرو\s+(?:وقت|نوبت)|(?:وقت|نوبت)\s+رزرو)\b"
+    r"(?:وقت|نوبت)(?:\s+ویزیت)?\s+(?:دارید|دارین))\b"
 )
 _PRICE_INQUIRY = re.compile(r"\b(?:قیمت|هزینه|تعرفه)\b")
 _SESSION_TTL = 24 * 60 * 60
@@ -56,7 +60,9 @@ class ScheduleError(RuntimeError):
 
 def is_reservation_inquiry(message: str) -> bool:
     text = normalize_persian_text(message)
-    return bool((_BOOKING_INQUIRY.search(text) or _CLOCK.search(text)) and not _PRICE_INQUIRY.search(text))
+    return bool(not _PRICE_INQUIRY.search(text) and (
+        _BOOKING_REQUEST.search(text) or _BOOKING_INQUIRY.search(text) or _CLOCK.search(text)
+    ))
 
 
 @dataclass(frozen=True)
@@ -251,6 +257,7 @@ class ReservationFlow:
     ) -> str | dict:
         text = normalize_persian_text(message)
         stage = state["stage"]
+        waiting_for_doctor = stage == "doctor"
         if stage == "complete":
             if decision in _YES and not selection and "offer" in state:
                 return state["payload"]
@@ -280,7 +287,7 @@ class ReservationFlow:
                 directory = {**self.doctor_directory(scope), **directory}
             candidates = [(strength, business, doctor, name)
                           for (business, doctor), name in directory.items()
-                          if (strength := _doctor_match(text, name))]
+                          if (strength := 3 if text == doctor.casefold() else _doctor_match(text, name))]
             if candidates:
                 strength = max(candidate[0] for candidate in candidates)
                 candidates = [candidate for candidate in candidates if candidate[0] == strength]
@@ -292,7 +299,9 @@ class ReservationFlow:
                         return "چند تا پزشک با این اسم داریم. اسم کامل دکتر یا شناسه‌شون رو می‌گید؟"
                 _, business, doctor, name = candidates[0]
                 selection.update(business_id=business, doctor_id=doctor, doctor_name=name)
-            elif _DOCTOR_TITLE.search(text) or stage == "doctor":
+            elif _DOCTOR_TITLE.search(text):
+                for key in ("doctor_id", "doctor_name", "slot_id", "offer"):
+                    state.pop(key, None)
                 state["stage"] = "doctor"
                 return "ببخشید، با این اسم نتونستم دکتر رو پیدا کنم. اسم کامل یا شناسه‌شون رو می‌گید؟"
 
@@ -310,6 +319,13 @@ class ReservationFlow:
             state.update(selection)
             state["stage"] = stage = "search"
             state.pop("offer", None)
+
+        booking_requested = bool(_BOOKING_REQUEST.search(text) and not _PRICE_INQUIRY.search(text))
+        if not (state.get("doctor_id") or state.get("slot_id")) and (booking_requested or waiting_for_doctor):
+            state["stage"] = "doctor"
+            if waiting_for_doctor and text and not selection and not booking_requested and decision not in _YES:
+                return "ببخشید، با این اسم نتونستم دکتر رو پیدا کنم. اسم کامل یا شناسه‌شون رو می‌گید؟"
+            return "حتماً. برای کدوم دکتر نوبت می‌خواید؟"
 
         previous_offer = state.get("offer")
         offer = next((slot for slot in slots if slot.strategy is not None and _offer_key(slot) == previous_offer), None)
