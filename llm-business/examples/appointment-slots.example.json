@@ -1,0 +1,169 @@
+[
+  {
+    "slot_id": "mehr-demo-0900",
+    "business_id": "business-1001",
+    "doctor_id": "person-501",
+    "doctor_name": "دکتر علی محمدی",
+    "start_at": "2030-01-02T09:00:00+03:30",
+    "available": false,
+    "strategy": {
+      "timeTemplate": {
+        "timeId": "time-mehr-demo-0900",
+        "time": 900
+      },
+      "reserve": {
+        "branchStaffId": "branch-staff-mehr-501",
+        "serviceId": "service-101",
+        "cost": [
+          {
+            "price": "3500000",
+            "asset": "IRR"
+          },
+          {
+            "price": "110",
+            "asset": "USD"
+          }
+        ],
+        "useVoucher": false
+      }
+    }
+  },
+  {
+    "slot_id": "mehr-ahmadi-demo-1000",
+    "business_id": "business-1001",
+    "doctor_id": "person-502",
+    "doctor_name": "دکتر سارا احمدی",
+    "start_at": "2030-01-02T10:00:00+03:30",
+    "available": true,
+    "strategy": {
+      "timeTemplate": {
+        "timeId": "time-mehr-ahmadi-demo-1000",
+        "time": 1000
+      },
+      "reserve": {
+        "branchStaffId": "branch-staff-mehr-502",
+        "serviceId": "service-103",
+        "cost": [
+          {
+            "price": "2800000",
+            "asset": "IRR"
+          },
+          {
+            "price": "80",
+            "asset": "USD"
+          }
+        ],
+        "useVoucher": false
+      }
+    }
+  },
+  {
+    "slot_id": "mehr-demo-1030",
+    "business_id": "business-1001",
+    "doctor_id": "person-501",
+    "doctor_name": "دکتر علی محمدی",
+    "start_at": "2030-01-02T10:30:00+03:30",
+    "available": true,
+    "strategy": {
+      "timeTemplate": {
+        "timeId": "time-mehr-demo-1030",
+        "time": 1030
+      },
+      "reserve": {
+        "branchStaffId": "branch-staff-mehr-501",
+        "serviceId": "service-101",
+        "cost": [
+          {
+            "price": "3500000",
+            "asset": "IRR"
+          },
+          {
+            "price": "110",
+            "asset": "USD"
+          }
+        ],
+        "useVoucher": false
+      }
+    }
+  },
+  {
+    "slot_id": "mehr-demo-jan04-0900",
+    "business_id": "business-1001",
+    "doctor_id": "person-501",
+    "doctor_name": "دکتر علی محمدی",
+    "start_at": "2030-01-04T09:00:00+03:30",
+    "available": true,
+    "strategy": {
+      "timeTemplate": {
+        "timeId": "time-mehr-demo-jan04-0900",
+        "time": 900
+      },
+      "reserve": {
+        "branchStaffId": "branch-staff-mehr-501",
+        "serviceId": "service-101",
+        "cost": [
+          {
+            "price": "3500000",
+            "asset": "IRR"
+          },
+          {
+            "price": "110",
+            "asset": "USD"
+          }
+        ],
+        "useVoucher": false
+      }
+    }
+  },
+  {
+    "slot_id": "mehr-rastgar-demo-1100",
+    "business_id": "business-1001",
+    "doctor_id": "person-503",
+    "doctor_name": "دکتر لیلا رستگار",
+    "start_at": "2030-01-02T11:00:00+03:30",
+    "available": true,
+    "strategy": {
+      "timeTemplate": {"timeId": "time-mehr-rastgar-demo-1100", "time": 1100},
+      "reserve": {
+        "branchStaffId": "branch-staff-mehr-503",
+        "serviceId": "service-104",
+        "cost": [{"price": "3100000", "asset": "IRR"}, {"price": "95", "asset": "USD"}],
+        "useVoucher": false
+      }
+    }
+  },
+  {
+    "slot_id": "mehr-rastgar-jan04-1100",
+    "business_id": "business-1001",
+    "doctor_id": "person-503",
+    "doctor_name": "دکتر لیلا رستگار",
+    "start_at": "2030-01-04T11:00:00+03:30",
+    "available": true,
+    "strategy": {
+      "timeTemplate": {"timeId": "time-mehr-rastgar-jan04-1100", "time": 1100},
+      "reserve": {
+        "branchStaffId": "branch-staff-mehr-503",
+        "serviceId": "service-104",
+        "cost": [{"price": "3100000", "asset": "IRR"}, {"price": "95", "asset": "USD"}],
+        "useVoucher": false
+      }
+    }
+  },
+  {
+    "slot_id": "mehr-farahmand-demo-1130",
+    "business_id": "business-1001",
+    "doctor_id": "person-504",
+    "doctor_name": "دکتر نیما فرهمند",
+    "start_at": "2030-01-02T11:30:00+03:30",
+    "available": true,
+    "strategy": {
+      "timeTemplate": {"timeId": "time-mehr-farahmand-demo-1130", "time": 1130},
+      "reserve": {
+        "branchStaffId": "branch-staff-mehr-504",
+        "serviceId": "service-105",
+        "cost": [{"price": "3200000", "asset": "IRR"}, {"price": "100", "asset": "USD"}],
+        "useVoucher": false
+      }
+    }
+  }
+]
