@@ -1,0 +1,13 @@
+FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 ANONYMIZED_TELEMETRY=False
+WORKDIR /app
+COPY requirements-ollama.txt ./
+RUN python -m pip install --no-cache-dir --timeout 90 -r requirements-ollama.txt && python -m pip check
+RUN useradd --create-home --uid 10001 knowledge && install -d -o knowledge -g knowledge /data
+COPY knowledge_server.py knowledge_query.py knowledge_store.py knowledge_text.py knowledge_assets.py reservation_flow.py patient_store.py conversation_store.py ./
+COPY dashboard/swagger/ dashboard/swagger/
+COPY examples/ examples/
+USER knowledge
+EXPOSE 8080
+CMD ["python", "knowledge_server.py", "--host", "0.0.0.0", "--port", "8080"]

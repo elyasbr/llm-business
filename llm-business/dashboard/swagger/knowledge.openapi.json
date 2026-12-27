@@ -612,6 +612,60 @@
         }
       }
     },
+    "/api/v1/management/conversations/{chat_id}": {
+      "get": {
+        "tags": ["گزارش مدیر"],
+        "operationId": "getManagerConversation",
+        "summary": "دریافت تاریخچه و نتیجهٔ گفت‌وگو بعد از ثبت رزرو",
+        "description": "هر پیام کاربر یا سیستم یک عضو آرایهٔ content است. action در سطح گفت‌وگو نتیجهٔ نهایی را نشان می‌دهد. اطلاعات بیمار پس از ثبت قطعی در patient برمی‌گردد.",
+        "security": [{"ManagerApiKeyAuth": []}],
+        "parameters": [{
+          "name": "chat_id", "in": "path", "required": true,
+          "schema": {"type": "string", "pattern": "^[a-f0-9]{32}$"}
+        }],
+        "responses": {
+          "200": {
+            "description": "تاریخچهٔ مرتب‌شده و نتیجهٔ گفت‌وگو",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ManagerConversation"}}}
+          },
+          "400": {"description": "شناسهٔ گفت‌وگو نامعتبر است."},
+          "401": {"description": "کلید دسترسی مدیر معتبر نیست."},
+          "404": {"description": "تاریخچهٔ گفت‌وگو پیدا نشد."},
+          "503": {"description": "کلید مدیر تنظیم نشده یا تاریخچه در دسترس نیست."}
+        }
+      }
+    },
+    "/api/v1/knowledge/chat/close": {
+      "post": {
+        "tags": ["جست‌وجوی معنایی Exon"],
+        "operationId": "closeKnowledgeChat",
+        "summary": "تأیید پایان گفت‌وگو و پاک‌سازی نسخه‌های فعال",
+        "description": "بعد از دریافت آخرین پاسخ، chat-id را به این مسیر بفرستید. پاسخ ۲۰۰ یعنی نسخه‌های فعال همان گفت‌وگو در SQLite و ChromaDB پاک شده‌اند و تاریخچه در MongoDB باقی مانده است. تکرار همین درخواست مجاز است.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["chat-id"],
+                "additionalProperties": false,
+                "properties": {
+                  "chat-id": {"type": "string", "pattern": "^[a-f0-9]{32}$"}
+                }
+              },
+              "example": {"chat-id": "0123456789abcdef0123456789abcdef"}
+            }
+          }
+        },
+        "responses": {
+          "200": {"description": "گفت‌وگو بسته و نسخه‌های فعال پاک شده‌اند. وضعیت پاسخ CHAT_CLOSED است."},
+          "400": {"description": "بدنهٔ درخواست یا شناسهٔ گفت‌وگو نامعتبر است."},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"description": "تاریخچهٔ گفت‌وگو برای شناسهٔ ارسالی پیدا نشد."},
+          "503": {"description": "پاک‌سازی کامل نشد. همان درخواست پایان را دوباره بفرستید."}
+        }
+      }
+    },
     "/api/v1/knowledge/query": {
       "post": {
         "tags": [
@@ -619,7 +673,7 @@
         ],
         "operationId": "queryKnowledge",
         "summary": "Knowledge Query | جست‌وجوی اطلاعات و مکالمهٔ نوبت‌دهی",
-        "description": "در اولین درخواست chat-id را حذف کنید. پاسخ JSON شناسهٔ گفت‌وگو را در chat-id برمی‌گرداند. همان مقدار را در درخواست‌های بعدی بفرستید تا انتخاب پزشک و مرحلهٔ نوبت‌گیری همان مکالمه بازیابی شود. برای شروع می‌توانید یک پرسش یا بدنهٔ خالی بفرستید. نمونه‌های session_id نیز برای فراخوان‌های قبلی قابل استفاده‌اند. برای ثبت نهایی، request_id را به POST /api/v1/reservation/bookings بفرستید.",
+        "description": "در اولین درخواست chat-id را حذف کنید. پاسخ JSON شناسهٔ گفت‌وگو را در chat-id برمی‌گرداند. همان مقدار را در درخواست‌های بعدی بفرستید تا موضوع آخرِ مشخص، انتخاب پزشک و مرحلهٔ نوبت‌گیری همان مکالمه بازیابی شود. مثلاً بعد از پیدا شدن دکتر محمدی، «هزینه ویزیتش چقدره؟» را با همان chat-id بفرستید. برای شروع می‌توانید یک پرسش یا بدنهٔ خالی بفرستید. نمونه‌های session_id نیز برای فراخوان‌های قبلی قابل استفاده‌اند. برای ثبت نهایی، request_id را به POST /api/v1/reservation/bookings بفرستید.",
         "requestBody": {
           "required": true,
           "content": {
@@ -998,8 +1052,43 @@
           "404": {
             "description": "chat-id ارسال‌شده شناخته نشد."
           },
+          "410": {
+            "description": "این chat-id بسته شده یا پاک‌سازی آن در جریان است."
+          },
+          "422": {
+            "description": "اخطار اول یا دوم برای سؤال نامرتبط. برای ادامهٔ همین گفت‌وگو، chat-id پاسخ را بفرستید.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ChatOffTopicError"},
+                "example": {
+                  "status": "OFF_TOPIC_QUERY",
+                  "message": "اینجا کلینیک سلامته. اگه دربارهٔ دکترها، خدمات یا نوبت سؤال دارید، بپرسید. این اخطار آخره. اگه یه سؤال دیگه خارج از موضوع بپرسید، این گفت‌وگو محدود می‌شه.",
+                  "chat-id": "0123456789abcdef0123456789abcdef",
+                  "off_topic_count": 2,
+                  "off_topic_limit": 3,
+                  "remaining_attempts": 1
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "پس از سه سؤال نامرتبط، درخواست فعلی و درخواست‌های بعدی همین chat-id محدود می‌شوند.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ChatOffTopicError"},
+                "example": {
+                  "status": "CHAT_RESTRICTED",
+                  "message": "سه تا سؤال خارج از موضوع پرسیدید. این گفت‌وگو محدود شده.",
+                  "chat-id": "0123456789abcdef0123456789abcdef",
+                  "off_topic_count": 3,
+                  "off_topic_limit": 3,
+                  "remaining_attempts": 0
+                }
+              }
+            }
+          },
           "503": {
-            "description": "پایگاه دانش، مدل جست‌وجو یا برنامهٔ نوبت‌دهی در دسترس نیست.",
+            "description": "پایگاه دانش، مدل جست‌وجو، برنامهٔ نوبت‌دهی یا ذخیرهٔ تاریخچهٔ MongoDB در دسترس نیست. در خطای تاریخچه، status برابر CHAT_STORAGE_UNAVAILABLE است.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1165,6 +1254,12 @@
   },
   "components": {
     "securitySchemes": {
+      "ManagerApiKeyAuth": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Manager-API-Key",
+        "description": "کلید مستقل CLINIC_MANAGER_API_KEY برای دریافت تاریخچه و اطلاعات رزرو."
+      },
       "PatientApiKeyAuth": {
         "type": "apiKey",
         "in": "header",
@@ -1184,13 +1279,48 @@
       }
     },
     "schemas": {
+      "ManagerConversation": {
+        "type": "object",
+        "required": ["chat-id", "business-id", "action", "content"],
+        "properties": {
+          "chat-id": {"type": "string", "pattern": "^[a-f0-9]{32}$"},
+          "business-id": {"type": "string", "nullable": true},
+          "action": {"type": "string", "enum": ["IN_PROGRESS", "BOOKED", "RESCHEDULED", "REJECTED", "NO_RESULT"]},
+          "content": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["role", "action", "message"],
+              "properties": {
+                "role": {"type": "string", "enum": ["user", "system"]},
+                "action": {"type": "string"},
+                "message": {"type": "string", "nullable": true}
+              }
+            }
+          },
+          "booking": {"type": "object"},
+          "patient": {
+            "type": "object",
+            "properties": {
+              "full_name": {"type": "string", "nullable": true},
+              "first_name": {"type": "string", "nullable": true},
+              "last_name": {"type": "string", "nullable": true},
+              "father_name": {"type": "string", "nullable": true},
+              "national_id": {"type": "string", "nullable": true},
+              "mobile": {"type": "string", "nullable": true},
+              "reservation_date": {"type": "string", "example": "۱۳ دی ۱۴۰۸"},
+              "reservation_date_iso": {"type": "string", "format": "date"}
+            }
+          }
+        }
+      },
       "PatientInput": {
         "type": "object",
         "required": [
-          "full_name",
           "national_id",
           "mobile"
         ],
+        "anyOf": [{"required": ["full_name"]}, {"required": ["first_name", "last_name"]}],
         "properties": {
           "full_name": {
             "type": "string",
@@ -1198,6 +1328,9 @@
             "maxLength": 200,
             "example": "بیمار آزمایشی"
           },
+          "first_name": {"type": "string", "example": "نام آزمایشی"},
+          "last_name": {"type": "string", "example": "نام خانوادگی آزمایشی"},
+          "father_name": {"type": "string", "example": "نام پدر آزمایشی"},
           "national_id": {
             "type": "string",
             "minLength": 10,
@@ -1755,6 +1888,18 @@
             "description": "شناسهٔ یکتای سند در ChromaDB."
           },
           "deleted": {"type":"boolean","enum":[true]}
+        }
+      },
+      "ChatOffTopicError": {
+        "type": "object",
+        "required": ["status", "message", "chat-id", "off_topic_count", "off_topic_limit", "remaining_attempts"],
+        "properties": {
+          "status": {"type": "string", "enum": ["OFF_TOPIC_QUERY", "CHAT_RESTRICTED"]},
+          "message": {"type": "string"},
+          "chat-id": {"type": "string", "pattern": "^[a-f0-9]{32}$"},
+          "off_topic_count": {"type": "integer", "minimum": 1, "maximum": 3},
+          "off_topic_limit": {"type": "integer", "enum": [3]},
+          "remaining_attempts": {"type": "integer", "minimum": 0, "maximum": 2}
         }
       },
       "KnowledgeError": {

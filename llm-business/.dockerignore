@@ -1,7 +1,10 @@
 *
 !Dockerfile
+!Dockerfile.ollama
 !requirements-knowledge.txt
+!requirements-ollama.txt
 !knowledge_server.py
+!conversation_store.py
 !reservation_flow.py
 !patient_store.py
 !knowledge_query.py

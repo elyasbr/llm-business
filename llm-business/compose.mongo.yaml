@@ -1,0 +1,15 @@
+name: elham-mongo
+
+services:
+  mongo:
+    image: ${ELHAM_MONGO_IMAGE:-public.ecr.aws/docker/library/mongo:8.0}
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${ELHAM_MONGO_USER:-elham_admin}
+      MONGO_INITDB_ROOT_PASSWORD: ${ELHAM_MONGO_PASSWORD:?Set ELHAM_MONGO_PASSWORD for the local standalone MongoDB}
+    ports:
+      - "127.0.0.1:${ELHAM_MONGO_PORT:-27018}:27017"
+    volumes:
+      - mongo-data:/data/db
+
+volumes:
+  mongo-data:

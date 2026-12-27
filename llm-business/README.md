@@ -14,6 +14,37 @@ docker compose up -d --build --wait knowledge-demo
 
 دمو تنها روی همین سیستم باز می‌شود و دادهٔ آزمایشی آن با توقف کانتینر پاک می‌شود. در اجرای اول، دانلود وابستگی‌ها و مدل ممکن است چند دقیقه طول بکشد. کش مدل از اجرای قبلی دوباره استفاده می‌شود.
 
+## اجرای سرویس Knowledge با E5 روی Ollama
+
+از پوشهٔ `llm-business`، نسخهٔ آزمایشی API را با Ollama، ChromaDB و MongoDB بالا بیاورید.
+
+```bash
+docker compose -f compose.ollama.yaml --profile bundled-ollama up -d --build --wait --wait-timeout 2700
+```
+
+سرویس Ollama در اولین اجرا مدل `hf.co/tatsuyaaaaaaa/multilingual-e5-base-gguf:BF16` را می‌گیرد و آن را در volume `ollama_data` نگه می‌دارد. [Swagger رزرو](http://127.0.0.1:8091/docs/knowledge) روی همان میزبان در دسترس است. [آمادگی API](http://127.0.0.1:8091/readyz) پس از تولید بردار آزمایشی و آماده شدن کالکشن، پاسخ ۲۰۰ می‌دهد.
+
+پورت پیش‌فرض Ollama کانتینری ۱۱۴۳۴ و پورت ChromaDB روی میزبان ۸۰۰۰ است. هر دو روی loopback میزبان منتشر می‌شوند. اگر پورتی اشغال است، `ELHAM_OLLAMA_PORT` یا `ELHAM_CHROMA_PORT` را تنظیم کنید. ایمیج پیش‌فرض ChromaDB نسخهٔ آزمایش‌شدهٔ `1.5.9` است و با `CHROMA_IMAGE` قابل تنظیم است.
+
+روی ویندوز، از پوشهٔ `llm-business` و با Docker Desktop روشن، `.\Start-Elham.bat` را اجرا کنید. اگر Ollama محلی فعال باشد، همین فایل مدل را در صورت نیاز روی آن نصب می‌کند. اگر Ollama محلی در دسترس نباشد، پروفایل کانتینری مدل را آماده می‌کند.
+
+### استفاده از Ollama نصب‌شده
+
+یک‌بار این دستور را روی میزبان Ollama اجرا کنید.
+
+```bash
+ollama pull hf.co/tatsuyaaaaaaa/multilingual-e5-base-gguf:BF16
+```
+
+`CLINIC_OLLAMA_URL` را در محیط Compose روی آدرس داخلی قابل‌دسترسی از کانتینر API بگذارید. در Docker Desktop، اگر Ollama ویندوز از کانتینر در دسترس باشد، نمونهٔ PowerShell این است.
+
+```powershell
+$env:CLINIC_OLLAMA_URL = 'http://host.docker.internal:11434'
+docker compose -f compose.ollama.yaml up -d --build --wait
+```
+
+این Compose به‌طور پیش‌فرض روی CPU و با دادهٔ نمونه و volume اختصاصی اجرا می‌شود. برای تعیین تعداد لایه‌های GPU، مقدار `CLINIC_OLLAMA_NUM_GPU` را روی میزبان سازگار تنظیم کنید. برای استفاده از اسناد واقعی، یک کالکشن تازه بسازید و سندها را با همین مدل دوباره وارد کنید. `ELHAM_OLLAMA_COLLECTION` نام کالکشن را تعیین می‌کند. مقدار خالی `ELHAM_OLLAMA_DEMO_SEED` بارگذاری دادهٔ دمو را غیرفعال می‌کند. `ELHAM_OLLAMA_SCHEDULE` فایل برنامهٔ واقعی و `ELHAM_OLLAMA_PATIENT_API_KEY` کلید پروندهٔ بیماران را مشخص می‌کنند.
+
 ## اجرای سرویس اصلی با Docker
 
 روی ویندوز، Docker Desktop را باز کنید و مطمئن شوید Linux containers فعال است. این دستورها را در پوشهٔ همین نسخه اجرا کنید.
@@ -189,6 +220,26 @@ Exon می‌تواند `business_id` درمانگاه یا بیمارستان ر
 
 [نمونه‌های کامل درخواست، پاسخ و خطا در OpenAPI](dashboard/swagger/knowledge.openapi.json)
 
+### تاریخچهٔ گفت‌وگو در MongoDB
+
+هر درخواست پذیرفته‌شده به `POST /api/v1/knowledge/query` و پاسخ JSON آن با همان `chat-id` در مجموعهٔ `conversation_turns` ثبت می‌شود. در Compass پایگاه `elham` را باز کنید، روی `chat_id` فیلتر بگذارید و `created_at` و سپس `_id` را صعودی مرتب کنید. `user_message` و `assistant_message` متن‌ها را نشان می‌دهند. `request_json` و `response` بدنه‌ها را نگه می‌دارند. اگر ذخیرهٔ تاریخچه ممکن نباشد، API خطای `503 CHAT_STORAGE_UNAVAILABLE` برمی‌گرداند. ردیف `pending` یعنی درخواست ثبت شده و ثبت پاسخ هنوز تأیید نشده است.
+
+تاریخچه ممکن است اطلاعات بیمار داشته باشد. دسترسی مجموعه را به کاربران مجاز محدود کنید. نشست و وضعیت رزرو از مسیر فعلی SQLite خوانده می‌شوند.
+
+تا پایان گفت‌وگو، هر نوبت در جدول `active_conversation_turns` در SQLite و مجموعه‌ای به نام `chat-<chat-id>` در نمونهٔ جداگانهٔ ChromaDB هم ثبت می‌شود. پس از دریافت آخرین پاسخ، مدیر `POST /api/v1/knowledge/chat/close` را با بدنهٔ `{"chat-id":"<شناسه>"}` می‌فرستد. پاسخ `CHAT_CLOSED` تأیید می‌کند که نسخه‌های فعال همان گفت‌وگو پاک شده‌اند و متن سؤال و جواب در MongoDB باقی مانده است. درخواست پایان قابل تکرار است. نشست عملیاتی، نوبت و پروندهٔ بیمار با پایان گفت‌وگو حذف نمی‌شوند.
+
+### خروجی گفت‌وگو برای مدیر
+
+در MongoDB، مجموعهٔ `conversations` برای هر `chat-id` یک سند گروه‌بندی‌شده با `business-id`، آرایهٔ `content` و `action` کلی دارد. هر سؤال و جواب در `content` یک عضو جدا با `role` و `action` خودش است. `BOOKED` پس از ثبت قطعی نوبت و `RESCHEDULED` پس از ثبت قطعی جابه‌جایی ثبت می‌شود. رد درخواست، `REJECTED` است و پایان گفت‌وگوی بدون نتیجهٔ دیگر، `NO_RESULT`. پیش از مشخص شدن نتیجه، مقدار `IN_PROGRESS` است.
+
+مدیر نتیجه را از `GET /api/v1/management/conversations/{chat_id}` با هدر `X-Manager-API-Key` می‌خواند. مقدار کلید از `CLINIC_MANAGER_API_KEY` می‌آید. در نتیجهٔ رزرو، `patient` شامل مشخصات ثبت‌شده و تاریخ شمسی فارسی در `reservation_date` است. ورودی مشخصات می‌تواند نام، نام خانوادگی و نام پدر را در کلیدهای `first_name`، `last_name` و `father_name` بفرستد. درخواست‌های قدیمی با `full_name` هم پذیرفته می‌شوند و نام پدر واردنشده با `null` برمی‌گردد.
+
+تاریخچهٔ کامل در `conversation_turns` هم نگهداری می‌شود. برای گفت‌وگویی که به حد اندازهٔ سند BSON نزدیک شود، API آرایهٔ کامل را از همین مجموعه می‌خواند.
+
+### MongoDB مستقل برای توسعه
+
+`compose.mongo.yaml` یک MongoDB مستقل با فضای دادهٔ ماندگار روی پورت محلی `27018` بالا می‌آورد. یک فایل محیط محلی با `ELHAM_MONGO_USER` و `ELHAM_MONGO_PASSWORD` به Compose بدهید و `docker compose --env-file <env-file> -f compose.mongo.yaml up -d` را اجرا کنید. در اجرای Python روی میزبان، `CLINIC_MONGODB_URI` را به `mongodb://<user>:<password>@127.0.0.1:27018/?authSource=admin` و در Docker Desktop، به آدرس `host.docker.internal:27018` با همان اعتبار ورود تنظیم کنید.
+
 ## تنظیمات و ماندگاری
 
 برای تغییر تنظیمات Compose، `.env.example` را در یک فایل به نام `.env` کپی کنید.
@@ -198,6 +249,9 @@ Exon می‌تواند `business_id` درمانگاه یا بیمارستان ر
 | `KNOWLEDGE_PORT` | پورت میزبان؛ پیش‌فرض `8080`. |
 | `CLINIC_API_KEY` | کلید اختیاری API. پس از فعال‌سازی، از **Authorize** در Swagger، هدر `X-API-Key` یا `Authorization: Bearer …` استفاده کنید. |
 | `CLINIC_CHROMA_COLLECTION` | نام مجموعه؛ پیش‌فرض `clinic_knowledge`. |
+| `CLINIC_CONVERSATION_CHROMA_PATH` | مسیر نمونهٔ Chroma برای گفت‌وگوهای فعال. مسیر آن جدا از `CLINIC_CHROMA_PATH` است. پیش‌فرض اجرای مستقیم `conversation.chroma` و مسیر Compose برابر `/data/conversations` است. |
+| `CLINIC_MONGODB_URI` | آدرس سرور تاریخچه. پیش‌فرض اجرای مستقیم `mongodb://127.0.0.1:27017` و پیش‌فرض Compose برابر `mongodb://host.docker.internal:27017` است. در Compose آدرس باید از داخل کانتینر قابل دسترسی باشد. |
+| `CLINIC_MONGODB_DATABASE` | نام پایگاه تاریخچه، پیش‌فرض `elham`. سرویس دمو از `CLINIC_DEMO_MONGODB_DATABASE` با پیش‌فرض `elham_demo` استفاده می‌کند. |
 | `HF_HUB_OFFLINE` | پس از دریافت کامل مدل، با مقدار `1` مدل از کش خوانده می‌شود. |
 | `HF_HUB_DOWNLOAD_TIMEOUT` | مهلت خواندن پاسخ دانلود مدل، پیش‌فرض ۶۰ ثانیه. |
 | `HF_HUB_DISABLE_XET` | با مقدار پیش‌فرض `1` دانلود از مسیر HTTP انجام می‌شود. |

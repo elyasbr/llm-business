@@ -1,0 +1,128 @@
+name: elham-ollama
+
+services:
+  ollama:
+    profiles: [bundled-ollama]
+    image: ${OLLAMA_IMAGE:-ollama/ollama:latest}
+    container_name: exmodules-ollama
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${ELHAM_OLLAMA_PORT:-11434}:11434"
+    environment:
+      MODEL: ${CLINIC_OLLAMA_MODEL:-hf.co/tatsuyaaaaaaa/multilingual-e5-base-gguf:BF16}
+    volumes:
+      - ollama_data:/root/.ollama
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        ollama serve &
+        pid=$$!
+        trap 'kill -TERM "$$pid" 2>/dev/null || true; wait "$$pid" || true' EXIT
+        trap 'exit 0' INT TERM
+        for attempt in $$(seq 1 60); do
+          if ollama list >/dev/null 2>&1; then break; fi
+          kill -0 "$$pid"
+          sleep 1
+        done
+        ollama list >/dev/null
+        if ! ollama show "$$MODEL" >/dev/null 2>&1; then
+          for attempt in 1 2 3; do
+            if ollama pull "$$MODEL"; then break; fi
+            if [ "$$attempt" -eq 3 ]; then exit 1; fi
+            sleep 5
+          done
+        fi
+        wait "$$pid"
+    healthcheck:
+      test: ["CMD-SHELL", 'ollama show "$$MODEL" >/dev/null']
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 40m
+
+  chromadb:
+    image: ${CHROMA_IMAGE:-chromadb/chroma:1.5.9}
+    container_name: exmodules-chromadb
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${ELHAM_CHROMA_PORT:-8000}:8000"
+    volumes:
+      - chroma_data:/data
+    environment:
+      IS_PERSISTENT: "TRUE"
+      PERSIST_DIRECTORY: /data
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -ec
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/8000
+          printf 'GET /api/v2/heartbeat HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3
+          read -r status <&3
+          [[ "$$status" == *" 200 "* ]]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  mongo:
+    image: ${ELHAM_MONGO_IMAGE:-public.ecr.aws/docker/library/mongo:8.0}
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand({ping: 1}).ok === 1 ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  knowledge:
+    build:
+      context: .
+      dockerfile: Dockerfile.ollama
+    init: true
+    ports:
+      - "127.0.0.1:${ELHAM_OLLAMA_KNOWLEDGE_PORT:-8091}:8080"
+    environment:
+      CLINIC_EMBEDDING_BACKEND: ollama
+      CLINIC_OLLAMA_URL: ${CLINIC_OLLAMA_URL:-http://ollama:11434}
+      CLINIC_OLLAMA_MODEL: ${CLINIC_OLLAMA_MODEL:-hf.co/tatsuyaaaaaaa/multilingual-e5-base-gguf:BF16}
+      CLINIC_OLLAMA_NUM_GPU: ${CLINIC_OLLAMA_NUM_GPU:-0}
+      CLINIC_CHROMA_URL: http://chromadb:8000
+      CLINIC_CHROMA_COLLECTION: ${ELHAM_OLLAMA_COLLECTION:-clinic_knowledge_ollama}
+      CLINIC_CHROMA_PATH: /data/chroma
+      CLINIC_CONVERSATION_CHROMA_PATH: /data/conversations
+      CLINIC_RESERVATION_DB: /data/sessions.sqlite3
+      CLINIC_PATIENT_DB: /data/patients.sqlite3
+      CLINIC_MONGODB_URI: mongodb://mongo:27017
+      CLINIC_MONGODB_DATABASE: elham_ollama
+      CLINIC_DEMO_SEED: ${ELHAM_OLLAMA_DEMO_SEED-/app/examples/mehr-clinic.json}
+      CLINIC_RESERVATION_SCHEDULE: ${ELHAM_OLLAMA_SCHEDULE-/app/examples/appointment-slots.example.json}
+      CLINIC_PATIENT_API_KEY: ${ELHAM_OLLAMA_PATIENT_API_KEY-clinic-patient-demo-key}
+      CLINIC_API_KEY: ${CLINIC_API_KEY:-}
+      CLINIC_MANAGER_API_KEY: ${CLINIC_MANAGER_API_KEY:-}
+    volumes:
+      - knowledge-data:/data
+      - ${ELHAM_OLLAMA_CONFIG_DIR:-./examples}:/opt/reservation-config:ro
+    depends_on:
+      ollama:
+        condition: service_healthy
+        required: false
+      chromadb:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/readyz', timeout=5).close()"]
+      interval: 10s
+      timeout: 6s
+      retries: 12
+      start_period: 2m
+
+volumes:
+  ollama_data:
+  chroma_data:
+    name: ${COMPOSE_PROJECT_NAME:-elham-ollama}_chroma-data
+  mongo-data:
+  knowledge-data:

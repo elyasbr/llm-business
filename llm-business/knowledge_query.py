@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
-from knowledge_text import DoctorProfile, contains_phrase, doctor_label, format_prices, looks_like_surname, normalize_persian_text
+from knowledge_text import DoctorProfile, KnowledgeTopic, contains_phrase, doctor_label, format_prices, looks_like_surname, normalize_persian_text
 from knowledge_store import KnowledgeStore, embed_passages, embed_text
 
 
@@ -30,6 +30,16 @@ _FACILITY_END = re.compile(
 )
 _FACILITY_QUALIFIERS = {"تخصصی", "فوق", "عمومی", "درمانی", "پزشکی", "specialist", "general"}
 _SPECIALTY_PRICE_WORDS = {"خدمات", "خدمت", "تخصص", "متخصص", "services", "specialty"}
+_DOCTOR_NAME_TITLE = re.compile(r"^(?:(?:آقای|خانم) )?(?:دکتر|پزشک|doctor|dr) ")
+_DOCTOR_SEARCH_WORDS = {
+    "برای", "چه", "کی", "کجا", "کجاس", "کدوم", "کدام", "بهتر", "معرفی", "می", "میخوام", "میخواستم",
+    "نوبت", "وقت", "خالی", "خدمات", "ویزیت", "تخصص", "متخصص", "قیمت", "هزینه", "تعرفه", "آدرس",
+    "کلینیک", "مطب", "شعبه", "شماره", "بیمه", "داره", "دارد", "چطور", "اطلاعات",
+    "درد", "آسیب", "بیمار", "قلب", "عروق", "پوست", "مو", "گوش", "حلق", "بینی", "ارتوپد", "ارتوپدی",
+    "داخلی", "عمومی", "روانشناس", "کودک", "کودکان", "اطفال", "زنان", "زایمان", "چشم", "چشمپزشک",
+    "نزدیک", "آنلاین", "خوب", "گوشم", "ریه", "مغز", "اعصاب", "دندان", "تغذیه",
+    "what", "which", "for", "available", "specialist", "cardiology", "dermatology", "orthopedics",
+}
 
 _ACTIONS = {
     "business": "SHOW_BUSINESS",
@@ -50,6 +60,18 @@ _INTENTS = (
     ("specialty", r"چه تخصص|کدام تخصص|which specialt|what specialt"),
     ("business", r"\b(?:آدرس|نشانی|شعبه|address|location|business)\b|اطلاعات کلینیک|شماره تماس"),
     ("service", r"\b(?:خدمات\w*|خدمت\w*|ویزیت|انجام|service\w*)\b"),
+)
+_FOLLOW_UP_FIELDS = {
+    "price": r"(?:هزینه|قیمت|تعرفه)(?:ش| اش)?(?: ویزیت(?:ش| اش)?)?|ویزیت(?:ش| اش)?",
+    "specialty": r"(?:تخصص|رشته)(?:ش| اش)?",
+    "insurance": r"بیمه(?:(?: ها| های| هاش| هاشون| شون| اش)|ش)?",
+    "address": r"(?:آدرس|نشانی|مطب)(?:ش| اش)?",
+    "services": r"(?:خدمات|خدمت ها)(?:ش| اش)?",
+}
+_FOLLOW_UP_SUBJECT = r"(?:همون|همان|این|اون) (?:دکتر|پزشک|کلینیک|خدمت)"
+_FOLLOW_UP_END = (
+    r"چقدره|چقدر است|چنده|چند است|چیه|چیست|چی|کجاست|کجاس|کجا است|کدومه|کدام است|رو بگو"
+    r"|(?:چی|چه|کدوم|کدام) (?:داره|دارد|قبول می کنه|قبول می کند)"
 )
 
 
@@ -278,7 +300,17 @@ def _names_match(normalized: str, entity: _Entity, *, by_surname: bool = False) 
 def _doctor_lookup_term(text: str) -> str:
     term = _normalize(text)
     term = re.sub(r"^(?:(?:آقای|خانم|دکتر|پزشک|doctor|dr)\s+)+", "", term)
-    return re.sub(r"\s+(?:کیست|کیه|کجاست)$", "", term)
+    return re.sub(r"\s+(?:کیست|کیه|کجاست|(?:رو )?(?:دارید|دارین)|هست|هستن)$", "", term)
+
+
+def _requested_doctor_name(text: str) -> str | None:
+    if not _DOCTOR_NAME_TITLE.match(_normalize(text)):
+        return None
+    name = _doctor_lookup_term(text)
+    words = name.split()
+    if 1 <= len(words) <= 5 and all(word.isalpha() and word not in _DOCTOR_SEARCH_WORDS for word in words):
+        return name
+    return None
 
 
 def doctor_surname_query(text: str) -> str | None:
@@ -339,14 +371,13 @@ def _exact_doctor_results(store: KnowledgeStore, text: str, scopes: tuple[str, .
     return list(matches.values())
 
 
-def knowledge_message(hits: list[dict[str, Any]], *, include_doctor_fees: bool = True) -> str:
+def knowledge_message(hits: list[dict[str, Any]], *, include_prices: bool = False) -> str:
     lines = []
     for hit in hits:
         data, asset = hit["data"], hit.get("asset") or {}
         label = hit["name"]
         if hit["type"] == "doctor":
-            visit_fees = _visit_fees(asset) if include_doctor_fees else ""
-            label = doctor_label(label, _strings(data.get("specialty")), visit_fees)
+            label = doctor_label(label, _strings(data.get("specialty")))
         elif hit["type"] == "business":
             location = hit["business"].get("location", {})
             address = "، ".join((*_strings(location.get("city")), *_strings(location.get("address"))))
@@ -355,7 +386,7 @@ def knowledge_message(hits: list[dict[str, Any]], *, include_doctor_fees: bool =
         elif hit["type"] == "service":
             if asset.get("doctor_name"):
                 label += f" نزد {asset['doctor_name']}"
-            price = _asset_price(asset.get("price"))
+            price = _asset_price(asset.get("price")) if include_prices else ""
             if price:
                 label += f"، {price}"
             parties = "، ".join(item["name"] for item in _records(asset.get("contract_parties"))
@@ -364,6 +395,64 @@ def knowledge_message(hits: list[dict[str, Any]], *, include_doctor_fees: bool =
                 label += f". طرف‌های قرارداد {parties}"
         lines.append(label)
     return "\n".join(dict.fromkeys(lines)) or "اشتباه گرفتید، اینجا کلینیک سلامته."
+
+
+def knowledge_follow_up(text: str, *, has_topic: bool) -> str | None:
+    normalized = _normalize(text)
+    if not has_topic and not re.search(r"\b(?:همون|همان|این|اون|اش|شون|ویزیتش|هزینهش|تخصصش|آدرسش|نشانی\w*ش|مطبش|بیمهش|خدماتش|هاش)\b", normalized):
+        return None
+    for field, term in _FOLLOW_UP_FIELDS.items():
+        if re.fullmatch(rf"(?:و )?(?:{term})(?: {_FOLLOW_UP_SUBJECT})?(?: (?:{_FOLLOW_UP_END}))?", normalized):
+            return field
+    return None
+
+
+def contextual_knowledge_message(
+    store: KnowledgeStore, field: str, topic: KnowledgeTopic | None, *, business_id: str | None,
+) -> str:
+    clarify = "منظورتون کدوم پزشک، خدمت یا کلینیکه؟ لطفاً اسمش رو بگید."
+    if topic is None or (business_id is not None and business_id != topic.business_id):
+        return clarify
+
+    entities = [
+        entity for document in store.documents_for_lookup(topic.business_id)
+        for entity in _document_entities(document)
+    ]
+    entity = next((item for item in entities if (item.kind, item.identifier) == (topic.kind, topic.entity_id)), None)
+    if entity is None:
+        return clarify
+
+    asset = entity.asset or {}
+    if field == "price":
+        if entity.kind == "doctor":
+            price = _visit_fees(asset)
+        elif topic.doctor_id:
+            provider = next((item for item in entities if item.kind == "doctor" and item.identifier == topic.doctor_id), None)
+            service = next((item for item in _records((provider.asset or {}).get("services"))
+                            if item.get("service_id") == entity.identifier), None) if provider else None
+            price = _asset_price(service.get("price") or asset.get("price")) if service else ""
+        else:
+            price = _asset_price(asset.get("price"))
+        detail = f"هزینهٔ {'ویزیت ' if entity.kind == 'doctor' else ''}{entity.name}، {price}"
+        return detail if price else f"تعرفه‌ای برای {entity.name} ثبت نشده."
+    if field == "specialty":
+        specialties = (entity.name,) if entity.kind == "specialty" else _strings(entity.data.get("specialty"))
+        detail = "، ".join(specialties)
+        return f"تخصص {entity.name}، {detail}" if detail else f"تخصصی برای {entity.name} ثبت نشده."
+    if field == "insurance":
+        parties = asset.get("supported_organizations") if entity.kind == "doctor" else asset.get("contract_parties")
+        detail = "، ".join(item["name"] for item in _records(parties) if isinstance(item.get("name"), str))
+        return f"بیمه‌های طرف قرارداد {entity.name}، {detail}" if detail else f"بیمهٔ طرف قراردادی برای {entity.name} ثبت نشده."
+    if field == "address":
+        location = (entity.business or {}).get("location", {})
+        detail = "، ".join((*_strings(location.get("city")), *_strings(location.get("address"))))
+        return f"نشانی محل فعالیت {entity.name}، {detail}" if detail else f"نشانی‌ای برای {entity.name} ثبت نشده."
+    services = (
+        [item.name for item in entities if item.kind == "service"] if entity.kind == "business"
+        else [name for item in _records(asset.get("services")) for name in _strings(item.get("name"))]
+    )
+    detail = "، ".join(dict.fromkeys(services))
+    return f"خدمات {entity.name}، {detail}" if detail else f"خدمتی برای {entity.name} ثبت نشده."
 
 
 def query_knowledge(store: KnowledgeStore, text: str, limit: int, *, business_id: str | None = None) -> dict[str, Any]:
@@ -383,6 +472,10 @@ def query_knowledge(store: KnowledgeStore, text: str, limit: int, *, business_id
         doctors = _exact_doctor_results(store, intent_text, scopes)
         if doctors:
             return {"action": "SHOW_DOCTOR", "results": doctors[:limit]}
+        if missing_doctor := _requested_doctor_name(intent_text):
+            if business_id is not None and not store.documents_for_lookup(business_id):
+                return {"action": "NO_MATCH", "results": []}
+            return {"action": "NO_MATCH", "results": [], "missing_doctor": missing_doctor}
     if facility is not None and preferred == "business":
         if not roots:
             return {"action": "NO_MATCH", "results": []}
@@ -442,4 +535,4 @@ def query_knowledge(store: KnowledgeStore, text: str, limit: int, *, business_id
         if entity.kind == best.kind and (specialty_match if grouped_pricing and best_specialty
                                         else rank >= top_rank - 0.06 and (not best_exact or exact))
     ]
-    return {"action": _ACTIONS[best.kind], "results": matches[:limit]}
+    return {"action": _ACTIONS[best.kind], "results": matches[:limit], "include_prices": pricing}

@@ -17,7 +17,7 @@ from typing import Any
 
 from jdatetime import date as jalali_date
 
-from knowledge_text import DoctorProfile, contains_phrase, doctor_label, format_prices, looks_like_surname, normalize_persian_text
+from knowledge_text import DoctorProfile, KnowledgeTopic, contains_phrase, doctor_label, format_prices, looks_like_surname, normalize_persian_text
 from patient_store import InvalidPatient, PatientConflict, PatientStore
 
 
@@ -32,7 +32,7 @@ _NO = {
 _THANKS = {"مرسی", "ممنون", "ممنونم", "خیلی ممنون", "متشکرم", "تشکر", "سپاس", "سپاسگزارم", "دستتون درد نکنه"}
 _PATIENT_PROMPT = (
     "برای ثبت نوبت، لطفاً نام و نام خانوادگی، کد ملی ۱۰ رقمی و شماره موبایل بیمار رو "
-    "در یک پیام بفرستید و با ویرگول از هم جدا کنید."
+    "در یک پیام بفرستید و با ویرگول از هم جدا کنید. نام پدر رو هم می‌تونید قبل از کد ملی اضافه کنید."
 )
 _UNKNOWN_DOCTOR = "ما همچین دکتری توی این کلینیک نداریم. شما چه مشکلی دارید که من دکتر مربوط رو بهتون معرفی کنم؟"
 _SELECTION_FIELDS = ("business_id", "doctor_id", "date", "time", "slot_id")
@@ -139,7 +139,26 @@ class ReservationFlow:
         with closing(sqlite3.connect(self.database, timeout=10)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute("CREATE TABLE IF NOT EXISTS reservation_sessions (id TEXT PRIMARY KEY, expires INTEGER NOT NULL, state TEXT NOT NULL)")
-            connection.execute("CREATE TABLE IF NOT EXISTS knowledge_chats (id TEXT PRIMARY KEY, session_id TEXT, business_id TEXT)")
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS knowledge_chats (
+                    id TEXT PRIMARY KEY, session_id TEXT, business_id TEXT, topic TEXT,
+                    off_topic_count INTEGER NOT NULL DEFAULT 0
+                )
+            """)
+            chat_columns = {row[1] for row in connection.execute("PRAGMA table_info(knowledge_chats)")}
+            if "topic" not in chat_columns:
+                connection.execute("ALTER TABLE knowledge_chats ADD COLUMN topic TEXT")
+            if "off_topic_count" not in chat_columns:
+                connection.execute("ALTER TABLE knowledge_chats ADD COLUMN off_topic_count INTEGER NOT NULL DEFAULT 0")
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS active_conversation_turns (
+                    turn_id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, transcript TEXT NOT NULL
+                )
+            """)
+            connection.execute("""
+                CREATE INDEX IF NOT EXISTS active_conversation_turns_chat
+                ON active_conversation_turns (chat_id)
+            """)
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS reservation_bookings (
                     request_id TEXT PRIMARY KEY,
@@ -189,18 +208,70 @@ class ReservationFlow:
         except (OSError, ValueError, TypeError, KeyError) as exc:
             raise ScheduleError("ببخشید، الان نمی‌تونم برنامهٔ نوبت‌ها رو ببینم. لطفاً کمی بعد دوباره امتحان کنید.") from exc
 
-    def get_chat(self, chat_id: str) -> tuple[str | None, str | None] | None:
+    def get_chat(self, chat_id: str) -> tuple[str | None, str | None, KnowledgeTopic | None, int] | None:
         with closing(sqlite3.connect(self.database, timeout=10)) as connection:
-            return connection.execute(
-                "SELECT session_id, business_id FROM knowledge_chats WHERE id = ?", (chat_id,),
+            row = connection.execute(
+                "SELECT session_id, business_id, topic, off_topic_count FROM knowledge_chats WHERE id = ?", (chat_id,),
             ).fetchone()
+        if row is None:
+            return None
+        session_id, business_id, topic, off_topic_count = row
+        return session_id, business_id, KnowledgeTopic(*json.loads(topic)) if topic is not None else None, off_topic_count
 
-    def save_chat(self, chat_id: str, session_id: str | None, business_id: str | None) -> None:
+    def save_chat(
+        self, chat_id: str, session_id: str | None, business_id: str | None, topic: KnowledgeTopic | None,
+    ) -> None:
         with closing(sqlite3.connect(self.database, timeout=10)) as connection, connection:
             connection.execute("""
-                INSERT INTO knowledge_chats (id, session_id, business_id) VALUES (?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET session_id=excluded.session_id, business_id=excluded.business_id
-            """, (chat_id, session_id, business_id))
+                INSERT INTO knowledge_chats (id, session_id, business_id, topic) VALUES (?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET session_id=excluded.session_id, business_id=excluded.business_id,
+                    topic=excluded.topic
+            """, (chat_id, session_id, business_id, json.dumps(topic) if topic is not None else None))
+
+    def record_off_topic(
+        self, chat_id: str, session_id: str | None, business_id: str | None, maximum: int,
+    ) -> int:
+        with closing(sqlite3.connect(self.database, timeout=10)) as connection, connection:
+            connection.execute("""
+                INSERT INTO knowledge_chats (id, session_id, business_id, off_topic_count) VALUES (?, ?, ?, 1)
+                ON CONFLICT(id) DO UPDATE SET off_topic_count=MIN(knowledge_chats.off_topic_count + 1, ?)
+            """, (chat_id, session_id, business_id, maximum))
+            return connection.execute(
+                "SELECT off_topic_count FROM knowledge_chats WHERE id = ?", (chat_id,),
+            ).fetchone()[0]
+
+    def save_active_turn(self, chat_id: str, turn_id: str, transcript: str) -> None:
+        with closing(sqlite3.connect(self.database, timeout=10)) as connection, connection:
+            connection.execute("""
+                INSERT INTO active_conversation_turns (turn_id, chat_id, transcript) VALUES (?, ?, ?)
+                ON CONFLICT(turn_id) DO UPDATE SET transcript=excluded.transcript
+            """, (turn_id, chat_id, transcript))
+
+    def delete_active_chat(self, chat_id: str) -> None:
+        with closing(sqlite3.connect(self.database, timeout=10)) as connection, connection:
+            connection.execute("DELETE FROM active_conversation_turns WHERE chat_id = ?", (chat_id,))
+            connection.execute("DELETE FROM knowledge_chats WHERE id = ?", (chat_id,))
+
+    def selected_doctor(self, session_id: str) -> KnowledgeTopic | None:
+        state = self._active_session_state(session_id)
+        if state.get("business_id") and state.get("doctor_id"):
+            return KnowledgeTopic(state["business_id"], "doctor", state["doctor_id"])
+        return None
+
+    def _active_session_state(self, session_id: str) -> dict:
+        with closing(sqlite3.connect(self.database, timeout=10)) as connection:
+            row = connection.execute(
+                "SELECT state FROM reservation_sessions WHERE id = ? AND expires > ?", (session_id, int(time.time())),
+            ).fetchone()
+        return json.loads(row[0]) if row else {}
+
+    def conversation_stage(self, session_id: str) -> str | None:
+        return self._active_session_state(session_id).get("stage")
+
+    def chat_for_booking(self, request_id: str) -> str | None:
+        with closing(sqlite3.connect(self.database, timeout=10)) as connection:
+            row = connection.execute("SELECT id FROM knowledge_chats WHERE session_id = ? LIMIT 2", (request_id,)).fetchall()
+        return row[0][0] if len(row) == 1 else None
 
     def start_for_doctor(self, business_id: str, doctor_id: str, doctor_name: str) -> str:
         session_id = uuid.uuid4().hex
@@ -381,6 +452,24 @@ class ReservationFlow:
                 raise ReservationConflict("متأسفم، اون وقت همین الان پر شد. دوست دارید یه ساعت دیگه رو بررسی کنیم؟")
             return response, True
 
+    def booking_export(self, booking: dict[str, Any]) -> tuple[str, dict[str, Any], int] | None:
+        booking_id = booking.get("booking_id") or booking["request_id"]
+        with closing(sqlite3.connect(self.database, timeout=10)) as connection:
+            row = connection.execute(
+                "SELECT business_id, patient_id, revision FROM reservation_bookings WHERE request_id = ?", (booking_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        business_id, patient_id, revision = row
+        identity = self.patients.booking_identity(patient_id) if self.patients and patient_id else None
+        patient = dict.fromkeys(("full_name", "first_name", "last_name", "father_name", "national_id", "mobile"))
+        if identity:
+            patient.update(identity)
+        reservation_date = booking["json"][0]["date"]
+        patient["reservation_date"] = _display_date(date.fromisoformat(reservation_date))
+        patient["reservation_date_iso"] = reservation_date
+        return business_id, patient, revision
+
     def _save_reschedule(
         self, connection: sqlite3.Connection, request_id: str, slot: Slot, original: dict[str, Any], response: dict[str, Any],
     ) -> dict[str, Any]:
@@ -407,9 +496,12 @@ class ReservationFlow:
             return "ثبت مشخصات بیمار در دسترس نیست. لطفاً بعداً دوباره امتحان کنید."
         if patient is None:
             fields = re.split(r"[,،؛;\n]+", message.strip())
-            if len(fields) != 3:
+            if len(fields) not in (3, 4):
                 return _PATIENT_PROMPT
-            patient = dict(zip(("full_name", "national_id", "mobile"), fields, strict=True))
+            names = ("full_name", "father_name", "national_id", "mobile") if len(fields) == 4 else (
+                "full_name", "national_id", "mobile",
+            )
+            patient = dict(zip(names, fields, strict=True))
         if not isinstance(patient, dict):
             return _PATIENT_PROMPT
         try:

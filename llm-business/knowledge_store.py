@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import threading
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterator
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
 
 from knowledge_assets import validate_assets
 
@@ -16,6 +20,7 @@ from knowledge_assets import validate_assets
 _LOG = logging.getLogger(__name__)
 
 EMBEDDING_MODEL = "intfloat/multilingual-e5-base"
+OLLAMA_MODEL = "hf.co/tatsuyaaaaaaa/multilingual-e5-base-gguf:BF16"
 _MODEL_REVISION = "d128750597153bb5987e10b1c3493a34e5a4502a"
 _MOUNTED_MODEL = Path("/opt/embedding-model")
 _MODEL_FILES = (
@@ -29,6 +34,34 @@ _MODEL_FILES = (
 DEFAULT_COLLECTION = "clinic_knowledge"
 MAX_DOCUMENT_BYTES = 64 * 1024
 MODEL_MAX_TOKENS = 512
+
+
+def embedding_backend() -> str:
+    backend = os.environ.get("CLINIC_EMBEDDING_BACKEND", "transformers").strip().lower()
+    if backend not in {"transformers", "ollama"}:
+        raise ValueError("CLINIC_EMBEDDING_BACKEND must be transformers or ollama")
+    return backend
+
+
+def ollama_model_name() -> str:
+    return os.environ.get("CLINIC_OLLAMA_MODEL", "").strip() or OLLAMA_MODEL
+
+
+def open_chroma_client(path: Path):
+    import chromadb
+    from chromadb.config import Settings
+
+    settings = Settings(anonymized_telemetry=False)
+    url = os.environ.get("CLINIC_CHROMA_URL", "").strip()
+    if not url:
+        return chromadb.PersistentClient(path=str(path), settings=settings)
+    address = urlsplit(url)
+    if address.scheme not in {"http", "https"} or not address.hostname or address.path.rstrip("/"):
+        raise ValueError("CLINIC_CHROMA_URL must be an HTTP(S) origin")
+    use_tls = address.scheme == "https"
+    return chromadb.HttpClient(
+        host=address.hostname, port=address.port or (443 if use_tls else 80), ssl=use_tls, settings=settings,
+    )
 
 
 class InvalidDocument(ValueError):
@@ -128,6 +161,62 @@ def embedding_model():
     return tokenizer, model.eval()
 
 
+class _OllamaContextLengthError(RuntimeError):
+    pass
+
+
+def _ollama_vectors(passages: list[str], prefix: str) -> list[list[float]]:
+    address = os.environ.get("CLINIC_OLLAMA_URL", "").strip() or "http://127.0.0.1:11434"
+    model = ollama_model_name()
+    payload = {"model": model, "input": [f"{prefix}: {text}" for text in passages], "truncate": False}
+    num_gpu = os.environ.get("CLINIC_OLLAMA_NUM_GPU", "").strip()
+    if num_gpu:
+        payload["options"] = {"num_gpu": int(num_gpu)}
+    request = Request(
+        f"{address.rstrip('/')}/api/embed",
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urlopen(request, timeout=120) as response:
+            data = json.load(response)
+    except HTTPError as exc:
+        detail = exc.read(2048).decode("utf-8", errors="replace").lower()
+        if exc.code == 400 and ("context length" in detail or "context window" in detail):
+            raise _OllamaContextLengthError("Ollama input exceeds the embedding context") from exc
+        raise RuntimeError(f"Ollama embedding request for {model!r} failed with HTTP {exc.code}") from exc
+    except (URLError, TimeoutError, OSError, ValueError) as exc:
+        raise RuntimeError(f"Ollama embedding request for {model!r} failed") from exc
+
+    vectors = data.get("embeddings") if isinstance(data, dict) else None
+    if not isinstance(vectors, list) or len(vectors) != len(passages):
+        raise RuntimeError("Unexpected embedding response from Ollama")
+    for vector in vectors:
+        if (not isinstance(vector, list) or len(vector) != 768
+                or not all(isinstance(value, (int, float)) and math.isfinite(value) for value in vector)):
+            raise RuntimeError("Expected 768 finite values per multilingual E5 base embedding")
+    return vectors
+
+
+def _ollama_passage(text: str, prefix: str) -> list[list[float]]:
+    try:
+        return _ollama_vectors([text], prefix)
+    except _OllamaContextLengthError:
+        if len(text) < 2:
+            raise
+        middle = len(text) // 2
+        split = text.rfind(" ", middle // 2, middle + 1)
+        split = split if split > 0 else middle
+        return _ollama_passage(text[:split], prefix) + _ollama_passage(text[split:], prefix)
+
+
+def prepare_embedding_model() -> None:
+    if embedding_backend() == "ollama":
+        _ollama_vectors(["ready"], "query")
+    else:
+        embedding_model()
+
+
 def _encode_passages(passages: list[str], prefix: str):
     import torch
     from torch.nn.functional import normalize
@@ -148,6 +237,12 @@ def _encode_passages(passages: list[str], prefix: str):
 
 
 def embed_text(text: str, *, prefix: str = "passage") -> list[float]:
+    if embedding_backend() == "ollama":
+        vectors = _ollama_passage(text, prefix)
+        combined = [sum(column) for column in zip(*vectors, strict=True)]
+        norm = math.hypot(*combined)
+        return [value / norm for value in combined] if norm else combined
+
     from torch.nn.functional import normalize
 
     tokenizer, _ = embedding_model()
@@ -161,6 +256,8 @@ def embed_text(text: str, *, prefix: str = "passage") -> list[float]:
 
 
 def embed_passages(passages: list[str]) -> list[list[float]]:
+    if embedding_backend() == "ollama":
+        return [embed_text(passage) for passage in passages]
     return _encode_passages(passages, "passage").tolist()
 
 
@@ -173,16 +270,16 @@ class KnowledgeStore:
 
     def _open_collection(self):
         if self._collection is None:
-            import chromadb
-            from chromadb.config import Settings
-
-            client = chromadb.PersistentClient(path=str(self.path), settings=Settings(anonymized_telemetry=False))
+            client = open_chroma_client(self.path)
             collection = client.get_or_create_collection(name=self.collection_name, embedding_function=None)
             metadata = collection.metadata or {}
             model_name = metadata.get("embedding_model")
+            current_model = (
+                f"ollama:{ollama_model_name()}" if embedding_backend() == "ollama" else EMBEDDING_MODEL
+            )
             if model_name is None and collection.count() == 0:
-                collection.modify(metadata={**metadata, "embedding_model": EMBEDDING_MODEL})
-            elif model_name != EMBEDDING_MODEL:
+                collection.modify(metadata={**metadata, "embedding_model": current_model})
+            elif model_name != current_model:
                 raise RuntimeError(f"Collection {self.collection_name!r} uses a different embedding model.")
             self._backfill_business_scope(collection)
             self._collection = collection
@@ -194,6 +291,10 @@ class KnowledgeStore:
             if not found["ids"]:
                 raise DocumentNotFound(identifier)
             return json.loads(found["documents"][0])
+
+    def check_collection(self) -> None:
+        with self._lock:
+            self._open_collection()
 
     def _backfill_business_scope(self, collection) -> None:
         # Legacy imports stored only the document and its vector. Include old records in scoped queries.
